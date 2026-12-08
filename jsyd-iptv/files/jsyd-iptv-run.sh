@@ -14,6 +14,7 @@ ACTION="${1:-once}"
 
 ensure_uci_default() {
 	local key="$1" val="$2"
+	[ -n "$val" ] || return 0
 	if ! uci -q get "jsyd-iptv.main.${key}" >/dev/null 2>&1; then
 		uci set "jsyd-iptv.main.${key}=${val}"
 		UCI_DIRTY=1
@@ -36,7 +37,6 @@ ensure_uci_default mode           'static'
 ensure_uci_default city           '320600'
 ensure_uci_default out_dir        '/www/iptv'
 ensure_uci_default data_dir       '/usr/lib/jsyd-iptv'
-ensure_uci_default base_url       ''
 ensure_uci_default port           '12123'
 ensure_uci_default schedule       '03:30'
 ensure_uci_default extra          '0'
