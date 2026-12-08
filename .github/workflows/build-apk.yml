@@ -185,11 +185,12 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.release_tag }}" ]; then
             TAG="${{ inputs.release_tag }}"
           fi
-          if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" dist-apk/* --clobber
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist-apk/* --repo "${GITHUB_REPOSITORY}" --clobber
           else
             gh release create "${TAG}" dist-apk/* \
+              --repo "${GITHUB_REPOSITORY}" \
               --title "jsyd-iptv OpenWrt APK ${TAG}" \
-              --notes "OpenWrt / ImmortalWrt 25.12 APK 安装包（aarch64_cortex-a53 / x86_64 + LuCI 界面及简体中文包）。" \
+              --notes "OpenWrt / ImmortalWrt 25.12 APK 安装包（aarch64_cortex-a53 / x86_64 + LuCI 界面及简体中文包）与同源裸二进制（支持 --data-dir）。" \
               --target "${GITHUB_SHA}"
           fi
