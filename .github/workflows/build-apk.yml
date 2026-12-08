@@ -113,11 +113,11 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/out"
           find bin/packages -type f \( -name 'jsyd-iptv-*.apk' -o -name 'luci-app-jsyd-iptv-*.apk' -o -name 'luci-i18n-jsyd-iptv-*.apk' \) -print -exec cp -v {} "$GITHUB_WORKSPACE/out/" \;
 
-          # 同步导出同源裸二进制（与 APK 来自同一份 openwrt 分支 Go 源码，完整支持 --data-dir）
-          BIN_BUILT="$(find build_dir -maxdepth 4 -type f -path '*/jsyd-iptv-*/jsyd-iptv' | head -n 1)"
-          if [ -n "$BIN_BUILT" ]; then
-            cp -v "$BIN_BUILT" "$GITHUB_WORKSPACE/out/jsyd-iptv-linux-${{ matrix.goarch }}"
-          fi
+          # 同步产出同源裸二进制（与 APK 来自同一份 openwrt 分支 Go 源码，完整支持 --data-dir）
+          (cd "$GITHUB_WORKSPACE/jsyd-iptv/src" && \
+            CGO_ENABLED=0 GOOS=linux GOARCH="${{ matrix.goarch }}" \
+            go build -trimpath -ldflags="-s -w" \
+            -o "$GITHUB_WORKSPACE/out/jsyd-iptv-linux-${{ matrix.goarch }}" .)
 
           echo "=== Output APKs (${{ matrix.arch }}) ==="
           ls -lh "$GITHUB_WORKSPACE/out/"
