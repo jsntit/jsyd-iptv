@@ -1,0 +1,8 @@
+# 运行时缓存与产物
+www/
+logo/
+cdn.txt
+dist/www/
+dist/logo/
+dist/cdn.txt
+*.log
