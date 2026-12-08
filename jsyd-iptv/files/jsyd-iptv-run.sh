@@ -12,6 +12,12 @@ PID_FILE="/tmp/jsyd-iptv-gen.pid"
 
 ACTION="${1:-once}"
 
+# 自动迁移 r1 老配置中位于 tmpfs 的 /var/lib/jsyd-iptv 到 overlay 持久目录
+if [ "$(uci -q get jsyd-iptv.main.data_dir 2>/dev/null)" = "/var/lib/jsyd-iptv" ]; then
+	uci set jsyd-iptv.main.data_dir='/usr/lib/jsyd-iptv'
+	uci commit jsyd-iptv
+fi
+
 config_load jsyd-iptv
 config_get MODE main mode "static"
 config_get CITY main city "320600"

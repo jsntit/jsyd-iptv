@@ -98,8 +98,8 @@ jobs:
           chmod +x "$SDK/package/jsyd-iptv/files/jsyd-iptv.init"
 
           cd "$SDK"
-          ./scripts/feeds update base luci
-          ./scripts/feeds install ca-bundle luci-base
+          ./scripts/feeds update base luci packages
+          ./scripts/feeds install ca-bundle luci-base golang
 
           make defconfig
           # 仅编译目标包，不签本地开发私钥告警
