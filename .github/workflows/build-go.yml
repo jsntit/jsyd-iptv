@@ -1,0 +1,126 @@
+name: Build Go Binaries
+
+on:
+  push:
+    branches:
+      - go
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - go
+  workflow_dispatch:
+    inputs:
+      enable_upx:
+        description: '同时生成 UPX 压缩版（Linux amd64 / arm64）'
+        type: boolean
+        default: true
+      release_tag:
+        description: '可选：填入版本号（如 v1.0.0）以发布 GitHub Release，留空仅上传 Artifact'
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-go-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Vet & Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Go Vet
+        run: go vet ./...
+
+      - name: Go Test
+        run: go test -v -race ./...
+
+  build:
+    name: Cross-Compile Binaries
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install UPX
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.enable_upx }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq upx-ucl
+
+      - name: Build multi-platform binaries
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          mkdir -p out
+          build_target() {
+            local goos="$1"
+            local goarch="$2"
+            local ext="$3"
+            local extra_env="$4"
+            local name="jsyd-iptv-${goos}-${goarch}${ext}"
+            echo "==> Building ${name} ..."
+            env GOOS="${goos}" GOARCH="${goarch}" ${extra_env} \
+              go build -trimpath -ldflags="-s -w" -o "out/${name}" .
+          }
+
+          build_target windows amd64 ".exe" ""
+          build_target linux   amd64 ""     ""
+          build_target linux   arm64 ""     ""
+          build_target linux   arm   ""     "GOARM=7"
+          build_target linux   mipsle ""    "GOMIPS=softfloat"
+
+          if command -v upx >/dev/null 2>&1; then
+            for bin in jsyd-iptv-linux-amd64 jsyd-iptv-linux-arm64; do
+              cp "out/${bin}" "out/${bin}-upx"
+              if ! upx --best --lzma "out/${bin}-upx"; then
+                echo "::warning::UPX failed for ${bin}, skipping compressed binary"
+                rm -f "out/${bin}-upx"
+              fi
+            done
+          fi
+
+          (cd out && sha256sum jsyd-iptv-* > checksums.txt)
+          ls -lh out/
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: jsyd-iptv-binaries
+          path: out/*
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '') }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.release_tag }}" ]; then
+            TAG="${{ inputs.release_tag }}"
+          fi
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" out/* --clobber
+          else
+            gh release create "${TAG}" out/* \
+              --title "jsyd-iptv ${TAG}" \
+              --notes "自动构建产物（Go 多平台二进制 + SHA256 校验文件）。" \
+              --target "${GITHUB_SHA}"
+          fi
