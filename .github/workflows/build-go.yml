@@ -38,7 +38,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: '1.27'
 
       - name: Go Vet
         run: go vet ./...
@@ -57,7 +57,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: '1.27'
 
       - name: Install UPX
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.enable_upx }}
