@@ -1,19 +1,27 @@
-# jsyd-iptv
-江苏移动 IPTV 直播源  
-ott 魔百和信源，自用不定期更新  
-涵盖央视卫视、省内各市、NewTV 频道等  
-**仅支持江苏移动宽带、蜂窝网络下使用**  
-节目单来自 [老张的EPG](https://epg.51zmt.top:8001/)，部分台标来自 [@taksssss](https://github.com/taksssss/tv) [@vircloud](https://github.com/vircloud/TVLogo) 与 [@dxdragon](https://github.com/dxdragon/myTV)  
-同时在编撰过程中参考了 [@fanmingming](https://github.com/fanmingming/live) 的项目，对大佬表示膜拜  
-感谢以上各位大佬的辛苦付出与帮助，以及恩山论坛各位大佬的细心整理  
-如本项目有任何不当之处，欢迎批评指正
+# jsyd-iptv (Python 分支)
 
-IPTV 播放源地址：https://raw.githubusercontent.com/cicivi/jsyd-iptv/refs/heads/main/m3u/iptv.m3u8  
-  
-TVbox 多仓接口：https://raw.githubusercontent.com/cicivi/jsyd-iptv/refs/heads/main/m3u/tvbox.json  
+江苏移动 IPTV 直播源自动生成与发布服务（Python 3 标准库实现，零第三方依赖）。
 
-背景墙纸一：https://raw.githubusercontent.com/cicivi/jsyd-iptv/refs/heads/main/wall.png  
+## 文件说明
 
-背景墙纸二：https://raw.githubusercontent.com/cicivi/jsyd-iptv/refs/heads/main/slim.png  
-  
-![image](示例.jpg)
+- `updater.py`：动态服务版本，内置 HTTP 服务与定时更新
+- `updater_static.py`：在 `updater.py` 基础上增加 `--static` 纯静态托管模式（适配 uhttpd / Nginx）
+
+## 常用用法
+
+```bash
+# 生成 + 自检 + 开服务 + 每天 03:30 自动更新
+python3 updater.py --port 12123
+
+# 纯静态托管模式（适配 uhttpd / Nginx）
+python3 updater_static.py --once --static --out /www/iptv --base-url http://192.168.1.1/iptv
+
+# 仅生成一次
+python3 updater.py --once --out ./www
+
+# 仅启动服务
+python3 updater.py --serve-only --port 12123
+
+# 仅测速 CDN 池
+python3 updater.py --test-cdn
+```

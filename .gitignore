@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+www/
+logo/
+cdn.txt
+*.log
