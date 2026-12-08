@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LuCI 交互演示 — 江苏移动 IPTV (luci-app-jsyd-iptv)</title>
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --card: #ffffff;
+      --panel: #f8fafc;
+      --header: #1e293b;
+      --header-fg: #f8fafc;
+      --fg: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --success: #16a34a;
+      --warning: #d97706;
+      --code-bg: #0f172a;
+      --code-fg: #e2e8f0;
+      --link: #2563eb;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b1120;
+        --card: #111827;
+        --panel: #1e293b;
+        --header: #020617;
+        --header-fg: #f1f5f9;
+        --fg: #f1f5f9;
+        --muted: #94a3b8;
+        --border: #334155;
+        --primary: #3b82f6;
+        --primary-hover: #2563eb;
+        --success: #22c55e;
+        --warning: #f59e0b;
+        --code-bg: #020617;
+        --code-fg: #e2e8f0;
+        --link: #60a5fa;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    header {
+      background: var(--header);
+      color: var(--header-fg);
+      padding: 12px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border-bottom: 1px solid rgba(255,255,255,0.08);
+    }
+    .crumb { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+    .crumb strong { font-weight: 600; }
+    .crumb .sep { opacity: 0.45; }
+    .crumb .cur { color: #60a5fa; font-weight: 600; }
+    .pill {
+      font-size: 12px;
+      padding: 2px 10px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.1);
+      color: #cbd5e1;
+    }
+    main {
+      max-width: 1040px;
+      margin: 0 auto;
+      padding: 20px 16px 40px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px 20px;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+    }
+    .card-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    h1 { margin: 0; font-size: 18px; }
+    h2 { margin: 0; font-size: 15px; }
+    .sub { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    button {
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 6px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      color: var(--fg);
+      cursor: pointer;
+      transition: opacity 0.15s, background 0.15s;
+    }
+    button:hover { opacity: 0.88; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    button.primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #ffffff;
+    }
+    button.primary:hover { background: var(--primary-hover); opacity: 1; }
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 12px;
+    }
+    .metric {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+    }
+    .metric .label { font-size: 12px; color: var(--muted); }
+    .metric .val { margin-top: 4px; font-size: 14px; font-weight: 600; }
+    .ok { color: var(--success); }
+    .warn { color: var(--warning); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td {
+      text-align: left;
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+    td.url { color: var(--link); word-break: break-all; }
+    td.ops { text-align: right; white-space: nowrap; }
+    td.ops button { padding: 4px 9px; margin-left: 4px; }
+    .tabs {
+      display: flex;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      gap: 6px;
+      margin-bottom: 10px;
+      padding-bottom: 2px;
+    }
+    .tabs button { white-space: nowrap; }
+    .preview-meta {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+    pre {
+      margin: 0;
+      max-height: 360px;
+      overflow: auto;
+      padding: 14px;
+      border-radius: 8px;
+      background: var(--code-bg);
+      color: var(--code-fg);
+      font-size: 12px;
+      line-height: 1.5;
+      border: 1px solid var(--border);
+    }
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+      font-size: 12px;
+    }
+    .field label { display: block; font-weight: 600; margin-bottom: 5px; }
+    .field input[type="text"], .field input[type="number"], .field select {
+      width: 100%;
+      padding: 7px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      color: var(--fg);
+      font-size: 12px;
+    }
+    .check-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      margin-top: 14px;
+      font-size: 12px;
+    }
+    .check-row label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+    .form-foot {
+      margin-top: 16px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: flex-end;
+    }
+    .hidden { display: none; }
+    #toast {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      background: var(--header);
+      color: var(--header-fg);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 12px;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.2);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s;
+    }
+    #toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="crumb">
+      <strong>ImmortalWrt LuCI</strong>
+      <span class="sep">/</span>
+      <span>服务</span>
+      <span class="sep">/</span>
+      <span class="cur">江苏移动 IPTV</span>
+    </div>
+    <span class="pill">离线交互演示（含真实频道样例数据）</span>
+  </header>
+
+  <main>
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h1>江苏移动 IPTV</h1>
+          <p class="sub">调用 <code class="mono">/usr/bin/jsyd-iptv</code>（Go）抓取频道、本地化台标与 8 天节目单，生成 M3U / DIYP / FongMi / TVBox 源并直接在线展示。</p>
+        </div>
+        <div class="actions">
+          <button id="btn-generate" class="primary" type="button">立即生成 / 更新</button>
+          <button id="btn-cdn" type="button">仅测速 CDN</button>
+          <button id="btn-refresh" type="button">刷新</button>
+        </div>
+      </div>
+
+      <div class="grid-4">
+        <div class="metric">
+          <div class="label">当前状态</div>
+          <div id="st-badge" class="val ok">静态托管就绪 (uhttpd)</div>
+        </div>
+        <div class="metric">
+          <div class="label">频道 / 回看 / 台标</div>
+          <div class="val">277 台 · 251 回看 · 277 台标</div>
+        </div>
+        <div class="metric">
+          <div class="label">8 天节目单 (EPG)</div>
+          <div class="val">57,104 条 · 23 组</div>
+        </div>
+        <div class="metric">
+          <div class="label">优选 CDN / 更新时间</div>
+          <div id="st-cdn" class="val mono" style="font-size:12px">223.110.247.222:6610</div>
+          <div id="st-updated" class="sub" style="margin-top:2px">2026-12-08 03:30:18</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head" style="margin-bottom:8px">
+        <h2>生成产物与访问地址</h2>
+        <span id="out-dir-tag" class="sub mono">输出目录: /www/iptv</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>文件名</th>
+              <th>用途说明</th>
+              <th>大小</th>
+              <th>访问地址</th>
+              <th style="text-align:right">操作</th>
+            </tr>
+          </thead>
+          <tbody id="files-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head" style="margin-bottom:10px">
+        <h2>生成内容在线预览</h2>
+        <button id="btn-copy-content" type="button">复制当前内容</button>
+      </div>
+      <div id="preview-tabs" class="tabs"></div>
+      <div class="preview-meta">
+        <span id="preview-meta">fongmi.m3u</span>
+        <span class="mono">UTF-8</span>
+      </div>
+      <pre id="preview-box" class="mono"></pre>
+    </section>
+
+    <section class="card">
+      <div class="card-head" style="margin-bottom:12px">
+        <div>
+          <h2>参数配置（/etc/config/jsyd-iptv）</h2>
+          <p class="sub">保存并应用后自动更新 UCI 配置并重载 cron 定时任务或 procd 服务。</p>
+        </div>
+      </div>
+      <div class="form-grid">
+        <div class="field">
+          <label for="cfg-mode">运行模式</label>
+          <select id="cfg-mode">
+            <option value="static" selected>静态托管模式（--static，复用 uhttpd，零常驻内存）</option>
+            <option value="server">内置 HTTP 服务模式（procd 常驻，支持 /epg.php 与 DIYP 回看中转）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="cfg-city">本地组归属地市（--city）</label>
+          <select id="cfg-city">
+            <option value="320600" selected>南通 (320600)</option>
+            <option value="320100">南京 (320100)</option>
+            <option value="320200">无锡 (320200)</option>
+            <option value="320300">徐州 (320300)</option>
+            <option value="320400">常州 (320400)</option>
+            <option value="320500">苏州 (320500)</option>
+            <option value="320700">连云港 (320700)</option>
+            <option value="320800">淮安 (320800)</option>
+            <option value="320900">盐城 (320900)</option>
+            <option value="321000">扬州 (321000)</option>
+            <option value="321100">镇江 (321100)</option>
+            <option value="321200">泰州 (321200)</option>
+            <option value="321300">宿迁 (321300)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="cfg-outdir">输出目录（--out）</label>
+          <input id="cfg-outdir" type="text" value="/www/iptv" class="mono" />
+        </div>
+        <div class="field">
+          <label for="cfg-baseurl">对外访问前缀（--base-url）</label>
+          <input id="cfg-baseurl" type="text" value="http://192.168.1.1/iptv" class="mono" />
+        </div>
+        <div class="field">
+          <label for="cfg-schedule">每日定时更新时间（--schedule）</label>
+          <input id="cfg-schedule" type="text" value="03:30" class="mono" />
+        </div>
+        <div id="port-wrap" class="field hidden">
+          <label for="cfg-port">HTTP 监听端口（--port）</label>
+          <input id="cfg-port" type="number" value="12123" class="mono" />
+        </div>
+      </div>
+      <div class="check-row">
+        <label><input id="cfg-enabled" type="checkbox" checked /> 启用自动更新 / 服务</label>
+        <label><input id="cfg-extra" type="checkbox" /> 纳入 25 个额外轮播频道（--extra）</label>
+        <label><input id="cfg-multicast" type="checkbox" /> 额外写入组播线路（--multicast）</label>
+        <label><input id="cfg-split" type="checkbox" checked /> 拆分按台 EPG JSON（静态模式默认开启）</label>
+      </div>
+      <div class="form-foot">
+        <button id="btn-save" class="primary" type="button">保存并应用</button>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast"></div>
+
+  <script>
+    (function() {
+      const state = {
+        mode: 'static',
+        city: '320600',
+        cityName: '南通',
+        outDir: '/www/iptv',
+        port: 12123,
+        cdn: '223.110.247.222',
+        updated: '2026-12-08 03:30:18',
+        activeTab: 'fongmi.m3u',
+        generating: false,
+        logText: `[03:30:01] Action: once | Mode: static | City: 320600
+[03:30:01] Out: /www/iptv | BaseURL: http://192.168.1.1/iptv
+[03:30:03] [1/6] 拉取全省频道与 13 市本地台... 277 台 / 23 组
+[03:30:05] [2/6] 台标本地化 -> /www/iptv/logo (277/277 已就绪)
+[03:30:11] [3/6] 拉取 8 天节目单 -> 57104 条（0 失败）
+[03:30:13] [4/6] CDN 测速优选 -> 223.110.247.222:6610 (28ms)
+[03:30:17] [节目单] epg.xml 57104 条 / 8.3MB（gz 0.5MB）
+[03:30:18] [自检] 直播 24/24｜台号 连续｜台标 10/10｜节目单JSON 4/4｜XMLTV 1/1｜回看 3/3｜DIYP 277 条｜隐私 clean｜静态 clean
+[03:30:18] ✅ 原子发布完成 -> /www/iptv (exit=0)`
+      };
+
+      const fileMeta = [
+        { name: 'fongmi.json', desc: 'FongMi TV 配置', size: '494 B', preview: true },
+        { name: 'fongmi.m3u',  desc: 'M3U 直播源（通用）', size: '112.4 KB', preview: true },
+        { name: 'diyp.txt',    desc: 'DIYP 影音 TXT 源', size: '20.5 KB', preview: true },
+        { name: 'tvbox.json',  desc: 'TVBox / 影视仓配置', size: '356 B', preview: true },
+        { name: 'epg.xml',     desc: 'XMLTV 8 天节目单', size: '8.29 MB', preview: false },
+        { name: 'epg.xml.gz',  desc: 'XMLTV 节目单（gzip）', size: '539.6 KB', preview: false },
+        { name: '.meta.json',  desc: '本次生成元信息', size: '1.3 KB', preview: true }
+      ];
+
+      function getBase() {
+        const v = document.getElementById('cfg-baseurl').value.trim().replace(/\/+$/, '');
+        return v || (state.mode === 'static' ? 'http://192.168.1.1/iptv' : `http://192.168.1.1:${state.port}`);
+      }
+
+      function showToast(msg) {
+        const el = document.getElementById('toast');
+        el.textContent = msg;
+        el.classList.add('show');
+        clearTimeout(el._t);
+        el._t = setTimeout(() => el.classList.remove('show'), 2200);
+      }
+
+      function buildSamples() {
+        const base = getBase();
+        const cdn = state.cdn;
+        return {
+          'fongmi.m3u': `#EXTM3U url-tvg="${base}/epg.xml" x-tvg-url="${base}/epg.xml"
+# 江苏移动 IPTV｜FongMi / DIYP / TVBox 通用｜${state.updated}｜277 台｜回看 7 天｜节目单 8 天
+#EXTINF:-1 tvg-id="G_CCTV-16-4K" tvg-name="CCTV-16 4K" tvg-chno="1" tvg-logo="${base}/logo/9ed607cfbbc1.png" group-title="超高清" catchup="default" catchup-days="7" catchup-source="http://${cdn}:6610/gitv/lookback/G_CCTV-16-4K/G_CCTV-16-4K/index.m3u8?playseek=\${(b)yyyyMMddHHmmss}-\${(e)yyyyMMddHHmmss}",CCTV-16 4K
+http://${cdn}:6610/gitv/live1/G_CCTV-16-4K/G_CCTV-16-4K/1.m3u8
+#EXTINF:-1 tvg-id="G_CCTV-4K-HD" tvg-name="央视4K" tvg-chno="3" tvg-logo="${base}/logo/6709868b89f4.png" group-title="超高清" catchup="default" catchup-days="7" catchup-source="http://${cdn}:6610/gitv/lookback/G_CCTV-4K-HD/G_CCTV-4K-HD/index.m3u8?playseek=\${(b)yyyyMMddHHmmss}-\${(e)yyyyMMddHHmmss}",央视4K
+http://${cdn}:6610/gitv/live1/G_CCTV-4K-HD/G_CCTV-4K-HD/1.m3u8
+#EXTINF:-1 tvg-id="H265-8000k-1080P-jiangsustv-4KJC" tvg-name="江苏卫视4K" tvg-chno="4" tvg-logo="${base}/logo/c6d8f3fb387a.png" group-title="超高清" catchup="default" catchup-days="7" catchup-source="http://${cdn}:6610/cntv/lookback/H265-8000k-1080P-jiangsustv/H265-8000k-1080P-jiangsustv/index.m3u8?playseek=\${(b)yyyyMMddHHmmss}-\${(e)yyyyMMddHHmmss}",江苏卫视4K
+http://${cdn}:6610/cntv/live1/H265-8000k-1080P-jiangsustv/H265-8000k-1080P-jiangsustv/1.m3u8
+...（共 277 个频道 / 556 行）`,
+          'diyp.txt': `# 江苏移动 IPTV｜DIYP 影音 TXT 源（${state.mode === 'static' ? '静态托管模式' : '服务模式'}）｜更新 ${state.updated}｜277 台
+超高清,#genre#
+CCTV-16 4K,http://${cdn}:6610/gitv/live1/G_CCTV-16-4K/G_CCTV-16-4K/1.m3u8
+央视4K,http://${cdn}:6610/gitv/live1/G_CCTV-4K-HD/G_CCTV-4K-HD/1.m3u8
+江苏卫视4K,http://${cdn}:6610/cntv/live1/H265-8000k-1080P-jiangsustv/H265-8000k-1080P-jiangsustv/1.m3u8
+本地·${state.cityName},#genre#
+${state.cityName}新闻综合,http://${cdn}:6610/gitv/live1/G_${state.city}_1/G_${state.city}_1/1.m3u8
+...（共 277 台 / 23 组）`,
+          'fongmi.json': JSON.stringify({
+            notice: `江苏移动 IPTV｜277 台｜23 组｜回看 7 天｜节目单 8 天${state.mode === 'static' ? '｜静态托管' : ''}`,
+            sites: [],
+            lives: [{ group: '江苏移动IPTV', name: '江苏移动', type: 0, url: `${base}/fongmi.m3u`, playerType: 1, ua: 'okhttp/3.12.0', epg: state.mode === 'static' ? `${base}/epg.xml` : `${base}/epg.php?ch={name}&date={date}&fmt=fongmi` }],
+            epg: [state.mode === 'static' ? `${base}/epg.xml` : `${base}/epg.php?ch={name}&date={date}&fmt=fongmi`]
+          }, null, 2),
+          'tvbox.json': JSON.stringify({
+            sites: [],
+            lives: [{ name: '江苏移动IPTV', type: 0, url: `${base}/fongmi.m3u`, playerType: 1, ua: 'okhttp/3.12.0', epg: state.mode === 'static' ? `${base}/epg.xml` : `${base}/epg.php?ch={name}&date={date}` }],
+            epg: [state.mode === 'static' ? `${base}/epg.xml` : `${base}/epg.php?ch={name}&date={date}`]
+          }, null, 2),
+          '.meta.json': JSON.stringify({
+            edition: 'v7-go', mode: state.mode, updated: state.updated, cdn: `http://${cdn}:6610`,
+            channels: 277, groups: 23, with_catchup: 251, with_logo: 277, epg_days: 8, epg_programs: 57104,
+            epg_span: '2026-12-01 ~ 2026-12-08',
+            check: { live: '24/24', no: '连续', logo: '10/10', epg: '4/4', xml: '1/1', back: '3/3', diyp: 277, privacy: 'clean' }
+          }, null, 2),
+          '__log__': state.logText
+        };
+      }
+
+      function renderFiles() {
+        const base = getBase();
+        document.getElementById('out-dir-tag').textContent = '输出目录: ' + document.getElementById('cfg-outdir').value;
+        const tbody = document.getElementById('files-tbody');
+        tbody.innerHTML = '';
+        fileMeta.forEach(f => {
+          const url = `${base}/${f.name}`;
+          const tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td class="mono"><strong>${f.name}</strong></td>
+            <td style="color:var(--muted)">${f.desc}</td>
+            <td style="color:var(--muted)">${f.size}</td>
+            <td class="url mono">${url}</td>
+            <td class="ops">
+              <button data-copy="${url}">复制链接</button>
+              ${f.preview ? `<button class="primary" data-preview="${f.name}">预览</button>` : ''}
+            </td>`;
+          tbody.appendChild(tr);
+        });
+        tbody.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => {
+          navigator.clipboard?.writeText(b.dataset.copy).catch(() => {});
+          showToast('已复制：' + b.dataset.copy);
+        });
+        tbody.querySelectorAll('[data-preview]').forEach(b => b.onclick = () => {
+          state.activeTab = b.dataset.preview;
+          renderPreview();
+        });
+      }
+
+      function renderPreview() {
+        const tabs = [
+          { id: 'fongmi.m3u', label: 'fongmi.m3u' },
+          { id: 'diyp.txt', label: 'diyp.txt' },
+          { id: 'fongmi.json', label: 'fongmi.json' },
+          { id: 'tvbox.json', label: 'tvbox.json' },
+          { id: '.meta.json', label: '.meta.json' },
+          { id: '__log__', label: '运行日志' }
+        ];
+        const bar = document.getElementById('preview-tabs');
+        bar.innerHTML = '';
+        tabs.forEach(t => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.textContent = t.label;
+          if (t.id === state.activeTab) b.className = 'primary';
+          b.onclick = () => { state.activeTab = t.id; renderPreview(); };
+          bar.appendChild(b);
+        });
+        const content = buildSamples()[state.activeTab] || '';
+        const box = document.getElementById('preview-box');
+        box.textContent = content;
+        document.getElementById('preview-meta').textContent =
+          `${state.activeTab === '__log__' ? '运行日志 (/tmp/jsyd-iptv.log)' : state.activeTab} · 共展示 ${content.split('\n').length} 行`;
+        if (state.activeTab === '__log__') box.scrollTop = box.scrollHeight;
+      }
+
+      function simulateGenerate(action) {
+        if (state.generating) return;
+        state.generating = true;
+        const btn = document.getElementById('btn-generate');
+        btn.disabled = true;
+        btn.textContent = '正在生成...';
+        const badge = document.getElementById('st-badge');
+        badge.className = 'val warn';
+        badge.textContent = action === 'test-cdn' ? '正在测速 CDN 池...' : '正在抓取频道并生成...';
+
+        const now = new Date().toTimeString().slice(0, 8);
+        const steps = action === 'test-cdn'
+          ? [
+              `[${now}] Action: test-cdn | City: ${state.city}`,
+              `[${now}] 测速 29 个 223.110.247.*:6610 节点...`,
+              `[${now}] TOP1: 223.110.247.216 (25ms) | TOP2: 223.110.247.222 (28ms)`,
+              `[${now}] ✅ 已写入 /var/lib/jsyd-iptv/cdn.txt (exit=0)`
+            ]
+          : [
+              `[${now}] Action: once | Mode: ${state.mode} | City: ${state.city} (${state.cityName})`,
+              `[${now}] [1/6] 拉取全省频道与 13 市本地台... 277 台 / 23 组`,
+              `[${now}] [2/6] 台标本地化 -> ${state.outDir}/logo (277/277)`,
+              `[${now}] [3/6] 拉取 8 天节目单 -> 57104 条（0 失败）`,
+              `[${now}] [4/6] CDN 优选 -> 223.110.247.216:6610 (25ms)`,
+              `[${now}] [6/6] 自检：直播 24/24｜台号 连续｜台标 10/10｜EPG 4/4｜隐私 clean`,
+              `[${now}] ✅ 原子发布完成 -> ${state.outDir} (exit=0)`
+            ];
+
+        state.logText = '';
+        state.activeTab = '__log__';
+        renderPreview();
+        steps.forEach((line, idx) => {
+          setTimeout(() => {
+            state.logText += (idx ? '\n' : '') + line;
+            renderPreview();
+            if (idx === steps.length - 1) {
+              state.generating = false;
+              state.cdn = '223.110.247.216';
+              state.updated = new Date().toISOString().replace('T', ' ').slice(0, 19);
+              btn.disabled = false;
+              btn.textContent = '立即生成 / 更新';
+              badge.className = 'val ok';
+              badge.textContent = state.mode === 'static' ? '静态托管就绪 (uhttpd)' : `内置 HTTP 服务运行中 (:${state.port})`;
+              document.getElementById('st-cdn').textContent = state.cdn + ':6610';
+              document.getElementById('st-updated').textContent = state.updated;
+              renderFiles();
+              if (action !== 'test-cdn') {
+                setTimeout(() => {
+                  state.activeTab = 'fongmi.m3u';
+                  renderPreview();
+                  showToast('生成完成！已自动刷新并展示最新 fongmi.m3u');
+                }, 400);
+              } else {
+                showToast('CDN 测速完成：优选 223.110.247.216:6610');
+              }
+            }
+          }, (idx + 1) * 300);
+        });
+      }
+
+      document.getElementById('btn-generate').onclick = () => simulateGenerate('once');
+      document.getElementById('btn-cdn').onclick = () => simulateGenerate('test-cdn');
+      document.getElementById('btn-refresh').onclick = () => { renderFiles(); renderPreview(); showToast('已刷新状态与预览'); };
+      document.getElementById('btn-copy-content').onclick = () => {
+        navigator.clipboard?.writeText(document.getElementById('preview-box').textContent).catch(() => {});
+        showToast('已复制当前预览内容');
+      };
+      document.getElementById('cfg-mode').onchange = (e) => {
+        state.mode = e.target.value;
+        document.getElementById('port-wrap').classList.toggle('hidden', state.mode !== 'server');
+        document.getElementById('cfg-baseurl').value = state.mode === 'static'
+          ? 'http://192.168.1.1/iptv'
+          : `http://192.168.1.1:${document.getElementById('cfg-port').value}`;
+      };
+      document.getElementById('btn-save').onclick = () => {
+        const sel = document.getElementById('cfg-city');
+        state.city = sel.value;
+        state.cityName = sel.options[sel.selectedIndex].text.split(' ')[0];
+        state.outDir = document.getElementById('cfg-outdir').value.trim() || '/www/iptv';
+        state.port = document.getElementById('cfg-port').value || 12123;
+        document.getElementById('st-badge').textContent = state.mode === 'static'
+          ? '静态托管就绪 (uhttpd)'
+          : `内置 HTTP 服务运行中 (:${state.port})`;
+        renderFiles();
+        renderPreview();
+        showToast('配置已保存并应用（演示模式）');
+      };
+
+      renderFiles();
+      renderPreview();
+    })();
+  </script>
+</body>
+</html>

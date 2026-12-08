@@ -2,6 +2,13 @@
 
 将江苏移动 IPTV 直播源与 8 天节目单 Go 生成器打包为标准 **OpenWrt / ImmortalWrt 25.12 `.apk` 插件**（`jsyd-iptv` + `luci-app-jsyd-iptv` + `luci-i18n-jsyd-iptv-zh-cn`），适配 SG350H（ZWRT）、AN7581（PonWrt）等 `aarch64_cortex-a53` 设备以及 `x86_64` 软路由。
 
+## Web 界面预览与交互演示
+
+![LuCI Web 界面预览](./docs/preview.svg)
+
+- **在线交互演示（支持点击生成、切换预览 M3U / DIYP / JSON / 日志、切换运行模式）**：[在线打开交互演示页](https://htmlpreview.github.io/?https://github.com/jsntit/jsyd-iptv/blob/openwrt/docs/demo.html)
+- **离线独立演示文件**：[`docs/demo.html`](./docs/demo.html)（纯内联样式与脚本，下载后本地浏览器双击即可直接打开体验）
+
 ## 功能特点
 
 - **默认静态托管模式（`--static`）**：直接输出到 `/www/iptv`，复用路由器自带 `uhttpd` 提供 `http://<路由器IP>/iptv/fongmi.m3u` 等地址，**零常驻内存**，由 `cron` 每日定时自动刷新。
