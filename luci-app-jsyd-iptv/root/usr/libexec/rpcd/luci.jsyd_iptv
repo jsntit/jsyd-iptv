@@ -1,0 +1,230 @@
+#!/usr/bin/ucode
+// SPDX-License-Identifier: MIT
+'use strict';
+
+import * as fs from 'fs';
+import { cursor } from 'uci';
+
+const LOG_FILE = '/tmp/jsyd-iptv.log';
+const PID_FILE = '/tmp/jsyd-iptv-gen.pid';
+
+const ALLOWED_FILES = {
+	'fongmi.json': { label: 'FongMi TV 配置', preview: true },
+	'fongmi.m3u':  { label: 'M3U 直播源（通用）', preview: true },
+	'diyp.txt':    { label: 'DIYP 影音 TXT 源', preview: true },
+	'tvbox.json':  { label: 'TVBox / 影视仓配置', preview: true },
+	'epg.xml':     { label: 'XMLTV 8 天节目单', preview: true },
+	'epg.xml.gz':  { label: 'XMLTV 节目单（gzip）', preview: false },
+	'.meta.json':  { label: '本次生成元信息', preview: true }
+};
+
+function loadConfig() {
+	let u = cursor();
+	let cfg = {
+		enabled:  u.get('jsyd-iptv', 'main', 'enabled') || '1',
+		mode:     u.get('jsyd-iptv', 'main', 'mode') || 'static',
+		city:     u.get('jsyd-iptv', 'main', 'city') || '320600',
+		out_dir:  u.get('jsyd-iptv', 'main', 'out_dir') || '/www/iptv',
+		data_dir: u.get('jsyd-iptv', 'main', 'data_dir') || '/var/lib/jsyd-iptv',
+		base_url: u.get('jsyd-iptv', 'main', 'base_url') || '',
+		port:     u.get('jsyd-iptv', 'main', 'port') || '12123',
+		schedule: u.get('jsyd-iptv', 'main', 'schedule') || '03:30'
+	};
+	return cfg;
+}
+
+function getEffectiveBaseUrl(cfg) {
+	let p = fs.popen('/usr/libexec/jsyd-iptv-run print-url 2>/dev/null');
+	if (p) {
+		let s = trim(p.read('all') || '');
+		p.close();
+		if (length(s) > 0)
+			return s;
+	}
+	return cfg.base_url;
+}
+
+function isPidAlive(pid) {
+	if (!pid) return false;
+	return fs.stat('/proc/' + pid) != null;
+}
+
+function isGenerating() {
+	let raw = fs.readfile(PID_FILE);
+	if (!raw) return false;
+	let pid = trim(raw);
+	return isPidAlive(pid);
+}
+
+function isDaemonRunning() {
+	let p = fs.popen('pgrep -f "/usr/bin/jsyd-iptv .*--port" 2>/dev/null');
+	if (!p) return false;
+	let out = trim(p.read('all') || '');
+	p.close();
+	return length(out) > 0;
+}
+
+function readMeta(outDir) {
+	let raw = fs.readfile(outDir + '/.meta.json');
+	if (!raw) return null;
+	try {
+		return json(raw);
+	} catch (e) {
+		return null;
+	}
+}
+
+function readTailLines(path, maxLines, maxBytes) {
+	let st = fs.stat(path);
+	if (!st) return { exists: false, content: '', total_bytes: 0, truncated: false };
+	let fd = fs.open(path, 'r');
+	if (!fd) return { exists: false, content: '', total_bytes: 0, truncated: false };
+	let raw = '';
+	let truncated = false;
+	if (st.size > maxBytes) {
+		fd.seek(st.size - maxBytes, 0);
+		raw = fd.read(maxBytes) || '';
+		truncated = true;
+	} else {
+		raw = fd.read('all') || '';
+	}
+	fd.close();
+	let lines = split(raw, '\n');
+	if (length(lines) > maxLines) {
+		lines = slice(lines, length(lines) - maxLines);
+		truncated = true;
+	}
+	return {
+		exists: true,
+		content: join('\n', lines),
+		total_bytes: st.size,
+		truncated: truncated
+	};
+}
+
+function readHeadLines(path, maxLines, maxBytes) {
+	let st = fs.stat(path);
+	if (!st) return { exists: false, content: '', total_bytes: 0, truncated: false, shown_lines: 0 };
+	let fd = fs.open(path, 'r');
+	if (!fd) return { exists: false, content: '', total_bytes: 0, truncated: false, shown_lines: 0 };
+	let raw = fd.read(maxBytes) || '';
+	fd.close();
+	let truncated = (st.size > length(raw));
+	let lines = split(raw, '\n');
+	if (length(lines) > maxLines) {
+		lines = slice(lines, 0, maxLines);
+		truncated = true;
+	}
+	return {
+		exists: true,
+		content: join('\n', lines),
+		total_bytes: st.size,
+		truncated: truncated,
+		shown_lines: length(lines)
+	};
+}
+
+const methods = {
+	status: function() {
+		let cfg = loadConfig();
+		let meta = readMeta(cfg.out_dir);
+		let baseUrl = getEffectiveBaseUrl(cfg);
+		let gen = isGenerating();
+		let srv = isDaemonRunning();
+		let binOk = fs.stat('/usr/bin/jsyd-iptv') != null;
+		return {
+			bin_exists: binOk,
+			generating: gen,
+			daemon_running: srv,
+			mode: cfg.mode,
+			enabled: cfg.enabled == '1',
+			city: cfg.city,
+			out_dir: cfg.out_dir,
+			port: cfg.port,
+			schedule: cfg.schedule,
+			base_url: baseUrl,
+			meta: meta
+		};
+	},
+
+	generate: function(args) {
+		let action = (args && args.action == 'test-cdn') ? 'test-cdn' : 'once';
+		if (isGenerating()) {
+			return { started: false, already_running: true, message: '已有生成任务正在运行' };
+		}
+		if (!fs.stat('/usr/bin/jsyd-iptv')) {
+			return { started: false, message: '未找到 /usr/bin/jsyd-iptv 可执行文件' };
+		}
+		system(['/bin/sh', '-c', '/usr/libexec/jsyd-iptv-run ' + action + ' </dev/null >/dev/null 2>&1 &']);
+		return { started: true, action: action };
+	},
+
+	list_files: function() {
+		let cfg = loadConfig();
+		let baseUrl = getEffectiveBaseUrl(cfg);
+		let order = ['fongmi.json', 'fongmi.m3u', 'diyp.txt', 'tvbox.json', 'epg.xml', 'epg.xml.gz', '.meta.json'];
+		let items = [];
+		for (let name in order) {
+			let metaInfo = ALLOWED_FILES[name];
+			let full = cfg.out_dir + '/' + name;
+			let st = fs.stat(full);
+			push(items, {
+				name: name,
+				label: metaInfo.label,
+				previewable: metaInfo.preview,
+				exists: st != null,
+				size: st ? st.size : 0,
+				mtime: st ? st.mtime : 0,
+				url: baseUrl ? (baseUrl + '/' + name) : ('/' + name)
+			});
+		}
+		return {
+			out_dir: cfg.out_dir,
+			base_url: baseUrl,
+			files: items
+		};
+	},
+
+	preview_file: function(args) {
+		let name = args ? args.name : '';
+		if (!name || !ALLOWED_FILES[name] || !ALLOWED_FILES[name].preview) {
+			return { error: '不支持预览该文件', exists: false };
+		}
+		let maxLines = (args && args.lines > 0 && args.lines <= 1000) ? args.lines : 200;
+		let cfg = loadConfig();
+		let full = cfg.out_dir + '/' + name;
+		let res = readHeadLines(full, maxLines, 131072);
+		res.name = name;
+		res.path = full;
+		return res;
+	},
+
+	log: function(args) {
+		let maxLines = (args && args.lines > 0 && args.lines <= 500) ? args.lines : 150;
+		let res = readTailLines(LOG_FILE, maxLines, 65536);
+		res.generating = isGenerating();
+		return res;
+	}
+};
+
+if (ARGV[0] == 'list') {
+	printf('%J\n', {
+		status: {},
+		generate: { action: 'str' },
+		list_files: {},
+		preview_file: { name: 'str', lines: 200 },
+		log: { lines: 150 }
+	});
+} else if (ARGV[0] == 'call') {
+	let fn = methods[ARGV[1]];
+	if (!fn) {
+		printf('%J\n', { error: 'Method not found' });
+		exit(1);
+	}
+	let rawIn = fs.stdin.read('all') || '';
+	let args = {};
+	if (length(trim(rawIn)) > 0) {
+		try { args = json(rawIn); } catch (e) {}
+	}
+	printf('%J\n', fn(args));
+}

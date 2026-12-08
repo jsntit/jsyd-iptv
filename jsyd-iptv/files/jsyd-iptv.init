@@ -1,0 +1,83 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: MIT
+
+START=95
+STOP=10
+USE_PROCD=1
+
+CRON_FILE="/etc/crontabs/root"
+CRON_TAG="# jsyd-iptv-auto"
+
+clear_cron() {
+	[ -f "$CRON_FILE" ] || return 0
+	if grep -q "$CRON_TAG" "$CRON_FILE" 2>/dev/null; then
+		sed -i "/$CRON_TAG/d" "$CRON_FILE"
+		/etc/init.d/cron reload >/dev/null 2>&1 || true
+	fi
+}
+
+setup_cron() {
+	local sched="$1"
+	clear_cron
+	case "$sched" in
+		""|off|none|false|0)
+			return 0
+			;;
+	esac
+	mkdir -p /etc/crontabs
+	touch "$CRON_FILE"
+	local old_ifs="$IFS"
+	IFS=','
+	for slot in $sched; do
+		slot="$(printf '%s' "$slot" | tr -d ' \t')"
+		local h="${slot%%:*}"
+		local m="${slot#*:}"
+		case "$h:$m" in
+			[0-9]:[0-9]|[0-9]:[0-9][0-9]|[0-9][0-9]:[0-9]|[0-9][0-9]:[0-9][0-9])
+				h="${h#0}"; [ -n "$h" ] || h="0"
+				m="${m#0}"; [ -n "$m" ] || m="0"
+				if [ "$h" -ge 0 ] && [ "$h" -le 23 ] && [ "$m" -ge 0 ] && [ "$m" -le 59 ]; then
+					echo "$m $h * * * /usr/libexec/jsyd-iptv-run once >/dev/null 2>&1 $CRON_TAG" >> "$CRON_FILE"
+				fi
+				;;
+		esac
+	done
+	IFS="$old_ifs"
+	/etc/init.d/cron reload >/dev/null 2>&1 || true
+}
+
+start_service() {
+	local enabled mode schedule
+	config_load jsyd-iptv
+	config_get_bool enabled main enabled 0
+	config_get mode main mode "static"
+	config_get schedule main schedule "03:30"
+
+	if [ "$enabled" -ne 1 ]; then
+		clear_cron
+		return 0
+	fi
+
+	if [ "$mode" = "static" ]; then
+		# 静态托管模式：零常驻内存，直接由 uhttpd 托管输出目录，通过 cron 定时刷新
+		setup_cron "$schedule"
+		return 0
+	fi
+
+	# 内置 HTTP 服务模式：移除 cron，由 procd 守护常驻运行（内置定时更新）
+	clear_cron
+	procd_open_instance
+	procd_set_param command /usr/libexec/jsyd-iptv-run serve
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+stop_service() {
+	clear_cron
+}
+
+service_triggers() {
+	procd_add_reload_trigger "jsyd-iptv"
+}

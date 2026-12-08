@@ -1,0 +1,18 @@
+{
+	"luci-app-jsyd-iptv": {
+		"description": "Grant access to Jiangsu Mobile IPTV generator and viewer",
+		"read": {
+			"ubus": {
+				"luci.jsyd_iptv": [ "status", "list_files", "preview_file", "log" ],
+				"service": [ "list" ]
+			},
+			"uci": [ "jsyd-iptv" ]
+		},
+		"write": {
+			"ubus": {
+				"luci.jsyd_iptv": [ "generate" ]
+			},
+			"uci": [ "jsyd-iptv" ]
+		}
+	}
+}

@@ -1,0 +1,187 @@
+name: Build OpenWrt APK
+
+on:
+  push:
+    branches:
+      - openwrt
+    tags:
+      - 'openwrt-v*'
+  pull_request:
+    branches:
+      - openwrt
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '可选：填入版本号（如 openwrt-v1.0.0）以发布 GitHub Release，留空仅上传 Artifact'
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-openwrt-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-go:
+    name: Go Vet & Test
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: jsyd-iptv/src/go.mod
+
+      - name: Vet & Test
+        working-directory: jsyd-iptv/src
+        run: |
+          go vet ./...
+          go test -v -race ./...
+
+  build-apk:
+    name: Build APK (${{ matrix.arch }})
+    needs: test-go
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64_cortex-a53
+            sdk_dir: https://downloads.immortalwrt.org/releases/25.12.1/targets/mediatek/filogic/
+            build_luci: 'true'
+          - arch: x86_64
+            sdk_dir: https://downloads.immortalwrt.org/releases/25.12.1/targets/x86/64/
+            build_luci: 'false'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: jsyd-iptv/src/go.mod
+
+      - name: Install host tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            build-essential curl file gawk gettext libncurses-dev \
+            python3 rsync swig unzip wget zlib1g-dev zstd
+
+      - name: Download & extract ImmortalWrt 25.12.1 SDK
+        run: |
+          mkdir -p /tmp/sdk
+          SDK_FILE="$(curl -fsSL "${{ matrix.sdk_dir }}" | grep -oE 'immortalwrt-sdk-25\.12\.1-[^"]+\.tar\.zst' | head -n 1)"
+          if [ -z "$SDK_FILE" ]; then
+            echo "::error::无法在 ${{ matrix.sdk_dir }} 找到 SDK 压缩包"
+            exit 1
+          fi
+          echo "Downloading: ${SDK_FILE}"
+          curl -fL --retry 3 -o "/tmp/${SDK_FILE}" "${{ matrix.sdk_dir }}${SDK_FILE}"
+          tar --zstd -xf "/tmp/${SDK_FILE}" -C /tmp/sdk --strip-components=1
+          rm -f "/tmp/${SDK_FILE}"
+
+      - name: Compile jsyd-iptv & luci-app-jsyd-iptv (.apk)
+        run: |
+          SDK="/tmp/sdk"
+          cp -a jsyd-iptv "$SDK/package/jsyd-iptv"
+          cp -a luci-app-jsyd-iptv "$SDK/package/luci-app-jsyd-iptv"
+          chmod +x "$SDK/package/luci-app-jsyd-iptv/root/usr/libexec/rpcd/luci.jsyd_iptv"
+          chmod +x "$SDK/package/jsyd-iptv/files/jsyd-iptv-run.sh"
+          chmod +x "$SDK/package/jsyd-iptv/files/jsyd-iptv.init"
+
+          cd "$SDK"
+          ./scripts/feeds update base luci
+          ./scripts/feeds install ca-bundle luci-base
+
+          make defconfig
+          # 仅编译目标包，不签本地开发私钥告警
+          sed -i 's/^CONFIG_SIGNED_PACKAGES=y/# CONFIG_SIGNED_PACKAGES is not set/' .config
+
+          make package/jsyd-iptv/compile -j"$(nproc)" V=s
+          if [ "${{ matrix.build_luci }}" = "true" ]; then
+            make package/luci-app-jsyd-iptv/compile -j"$(nproc)" V=s
+          fi
+
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          find bin/packages -type f \( -name 'jsyd-iptv-*.apk' -o -name 'luci-app-jsyd-iptv-*.apk' -o -name 'luci-i18n-jsyd-iptv-*.apk' \) -print -exec cp -v {} "$GITHUB_WORKSPACE/out/" \;
+
+          echo "=== Output APKs (${{ matrix.arch }}) ==="
+          ls -lh "$GITHUB_WORKSPACE/out/"
+          if ! ls "$GITHUB_WORKSPACE/out/"jsyd-iptv-*.apk >/dev/null 2>&1; then
+            echo "::error::未产出 jsyd-iptv APK 文件"
+            exit 1
+          fi
+          if [ "${{ matrix.build_luci }}" = "true" ]; then
+            if ! ls "$GITHUB_WORKSPACE/out/"luci-app-jsyd-iptv-*.apk >/dev/null 2>&1; then
+              echo "::error::未产出 luci-app-jsyd-iptv APK 文件"
+              exit 1
+            fi
+          fi
+
+      - name: Rename arch-specific jsyd-iptv apk for clarity
+        run: |
+          cd "$GITHUB_WORKSPACE/out"
+          for f in jsyd-iptv-*.apk; do
+            case "$f" in
+              *_${{ matrix.arch }}.apk) ;;
+              *) mv -v "$f" "${f%.apk}_${{ matrix.arch }}.apk" ;;
+            esac
+          done
+          ls -lh
+
+      - name: Upload per-arch Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ matrix.arch }}
+          path: out/*.apk
+          retention-days: 30
+
+  package-all:
+    name: Bundle APKs & Optional Release
+    needs: build-apk
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download all arch artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: apk-*
+          merge-multiple: true
+          path: dist-apk
+
+      - name: Generate checksums
+        run: |
+          cd dist-apk
+          sha256sum *.apk > checksums.txt
+          cat checksums.txt
+          ls -lh
+
+      - name: Upload Combined APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jsyd-iptv-openwrt-apk
+          path: dist-apk/*
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: ${{ startsWith(github.ref, 'refs/tags/openwrt-v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '') }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.release_tag }}" ]; then
+            TAG="${{ inputs.release_tag }}"
+          fi
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist-apk/* --clobber
+          else
+            gh release create "${TAG}" dist-apk/* \
+              --title "jsyd-iptv OpenWrt APK ${TAG}" \
+              --notes "OpenWrt / ImmortalWrt 25.12 APK 安装包（aarch64_cortex-a53 / x86_64 + LuCI 界面及简体中文包）。" \
+              --target "${GITHUB_SHA}"
+          fi
