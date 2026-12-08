@@ -13,14 +13,24 @@
 
 - **默认静态托管模式（`--static`）**：直接输出到 `/www/iptv`，复用路由器自带 `uhttpd` 提供 `http://<路由器IP>/iptv/fongmi.m3u` 等地址，**零常驻内存**，由 `cron` 每日定时自动刷新。
 - **支持切换内置 HTTP 服务模式**：按需在页面切换为 `server` 模式（`procd` 守护进程常驻），支持 `/epg.php`、`/diyp.php` 与 `/gitv_live/*.m3u8` DIYP 回看中转。
-- **LuCI 页面一键生成并直接展示**：
-  - 点击 **「立即生成 / 更新」** 后台调用 Go 程序并实时滚动显示日志；
-  - 生成完成后自动刷新概览（频道数、分组、回看、台标、优选 CDN、节目单范围）；
-  - 列出所有产物（`fongmi.json`、`fongmi.m3u`、`diyp.txt`、`tvbox.json`、`epg.xml`、`epg.xml.gz`、`.meta.json`），支持**一键复制链接 / 新窗口打开 / 页面内直接预览 M3U 与 TXT 内容**。
+- **持久化缓存目录**：`data_dir` 默认放在 overlay 上的 `/usr/lib/jsyd-iptv`（避免 `/var` 指向 tmpfs 重启丢失 `cdn.txt` 测速结果与台标缓存）。
+- **开箱即用简体中文界面**：LuCI 页面、菜单、按钮与提示默认全中文展示，同时提供标准 `luci-i18n-jsyd-iptv-zh-cn` 语言包。
+
+## 磁盘空间与版本同源说明（安装前必读）
+
+> [!WARNING]
+> **1. `--static` 模式磁盘占用提醒**
+> 实测 `--static` 模式下 `/www/iptv` 约占用 **37.3 MB**（含 `epg/` 下约 2200+ 个按台按天拆分 JSON 文件、`epg.xml` 约 8.2 MB 及本地台标），且 `--static` 会强制预生成全部按台 EPG（不受 `split_epg` 开关控制）。
+> - **overlay 可用空间小于 150 MB 的设备请慎用**，建议将 `out_dir` 指向外挂 U 盘/存储（再软链到 `/www/iptv`），或改用 **内置 HTTP 服务模式（`server`）**（仅生成 8 个按天聚合 JSON，文件数和体积大幅下降）。
+
+> [!IMPORTANT]
+> **2. 版本同源提醒（勿混用 `go` 分支的 `v1.0.0` 裸二进制）**
+> 本分支（`openwrt`）的 Go 程序新增了 `--data-dir` 参数以配合 OpenWrt overlay 持久化；`go` 分支早期 `v1.0.0` Release 里的裸二进制**不含 `--data-dir`**，与本分支的 `/usr/libexec/jsyd-iptv-run` 脚本不兼容。
+> - **OpenWrt 用户请直接下载本分支 Actions Artifact（`jsyd-iptv-openwrt-apk`）或 `openwrt-v*` 标签 Release 里的 `.apk`（或同源附带的 `jsyd-iptv-linux-*` 裸二进制）。**
 
 ## 路由器安装方式（OpenWrt / ImmortalWrt 25.12 `apk`）
 
-从本分支 GitHub Actions 的 **Artifact**（`jsyd-iptv-openwrt-apk`）或 **Releases** 下载 3 个 `.apk` 上传到路由器 `/tmp/` 后执行：
+从本分支 GitHub Actions 的 **Artifact**（`jsyd-iptv-openwrt-apk`）或 `openwrt-v*` **Releases** 下载对应架构的 `.apk` 上传到路由器 `/tmp/` 后执行：
 
 ```bash
 cd /tmp
@@ -50,4 +60,5 @@ apk add --allow-untrusted \
 
 - `jsyd-iptv/`：OpenWrt 后端包（Go 源码、UCI 默认配置、procd/cron 启动脚本、运行封装脚本）
 - `luci-app-jsyd-iptv/`：LuCI JS 前端管理页面、`ucode` RPC 后端、ACL 权限及简体中文翻译
-- `.github/workflows/build-apk.yml`：使用 ImmortalWrt 25.12.1 官方 SDK 自动编译产出 `.apk`
+- `docs/`：交互演示页（`demo.html`）与界面预览图（`preview.svg`）
+- `.github/workflows/build-apk.yml`：使用 ImmortalWrt 25.12.1 官方 SDK 自动编译产出 `.apk` 与同源裸二进制

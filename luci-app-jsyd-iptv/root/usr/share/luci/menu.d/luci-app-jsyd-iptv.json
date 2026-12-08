@@ -1,6 +1,6 @@
 {
 	"admin/services/jsyd-iptv": {
-		"title": "Jiangsu Mobile IPTV",
+		"title": "江苏移动 IPTV",
 		"order": 60,
 		"action": {
 			"type": "view",

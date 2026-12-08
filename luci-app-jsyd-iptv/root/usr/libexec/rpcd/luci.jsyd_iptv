@@ -25,7 +25,7 @@ function loadConfig() {
 		mode:     u.get('jsyd-iptv', 'main', 'mode') || 'static',
 		city:     u.get('jsyd-iptv', 'main', 'city') || '320600',
 		out_dir:  u.get('jsyd-iptv', 'main', 'out_dir') || '/www/iptv',
-		data_dir: u.get('jsyd-iptv', 'main', 'data_dir') || '/var/lib/jsyd-iptv',
+		data_dir: u.get('jsyd-iptv', 'main', 'data_dir') || '/usr/lib/jsyd-iptv',
 		base_url: u.get('jsyd-iptv', 'main', 'base_url') || '',
 		port:     u.get('jsyd-iptv', 'main', 'port') || '12123',
 		schedule: u.get('jsyd-iptv', 'main', 'schedule') || '03:30'

@@ -3,7 +3,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=jsyd-iptv
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=jsntit
@@ -28,6 +28,9 @@ else
 endif
 
 GO_BIN:=$(or $(wildcard $(STAGING_DIR_HOSTPKG)/bin/go),$(shell command -v go 2>/dev/null))
+ifeq ($(GO_BIN),)
+  PKG_BUILD_DEPENDS:=golang/host
+endif
 
 define Package/jsyd-iptv
   SECTION:=net

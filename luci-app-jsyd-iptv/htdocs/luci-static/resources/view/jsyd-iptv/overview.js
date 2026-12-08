@@ -57,7 +57,7 @@ function formatTime(ts) {
 function copyText(text, label) {
 	if (navigator.clipboard && window.isSecureContext) {
 		navigator.clipboard.writeText(text).then(function() {
-			ui.addNotification(null, E('p', _('Copied to clipboard: ') + (label || text)), 'info');
+			ui.addNotification(null, E('p', _('已复制到剪贴板：') + (label || text)), 'info');
 		});
 		return;
 	}
@@ -70,9 +70,9 @@ function copyText(text, label) {
 	ta.select();
 	try {
 		document.execCommand('copy');
-		ui.addNotification(null, E('p', _('Copied to clipboard: ') + (label || text)), 'info');
+		ui.addNotification(null, E('p', _('已复制到剪贴板：') + (label || text)), 'info');
 	} catch (e) {
-		ui.addNotification(null, E('p', _('Copy failed, please copy manually.')), 'warning');
+		ui.addNotification(null, E('p', _('复制失败，请手动复制。')), 'warning');
 	}
 	document.body.removeChild(ta);
 }
@@ -95,39 +95,39 @@ return view.extend({
 		var meta = st && st.meta ? st.meta : null;
 		var stateBadge;
 		if (!st || !st.bin_exists) {
-			stateBadge = E('span', { 'style': 'color:#c0392b;font-weight:bold' }, _('Binary /usr/bin/jsyd-iptv missing'));
+			stateBadge = E('span', { 'style': 'color:#c0392b;font-weight:bold' }, _('缺少可执行文件 /usr/bin/jsyd-iptv'));
 		} else if (st.generating) {
-			stateBadge = E('span', { 'style': 'color:#e67e22;font-weight:bold' }, _('Generating playlist & EPG...'));
+			stateBadge = E('span', { 'style': 'color:#e67e22;font-weight:bold' }, _('正在抓取频道并生成直播源与节目单...'));
 		} else if (st.mode === 'server') {
 			stateBadge = st.daemon_running
-				? E('span', { 'style': 'color:#27ae60;font-weight:bold' }, _('HTTP Server Running') + ' (:' + st.port + ')')
-				: E('span', { 'style': 'color:#7f8c8d;font-weight:bold' }, _('HTTP Server Stopped'));
+				? E('span', { 'style': 'color:#27ae60;font-weight:bold' }, _('内置 HTTP 服务运行中') + ' (:' + st.port + ')')
+				: E('span', { 'style': 'color:#7f8c8d;font-weight:bold' }, _('内置 HTTP 服务未运行'));
 		} else {
 			stateBadge = meta
-				? E('span', { 'style': 'color:#27ae60;font-weight:bold' }, _('Static Mode Ready (uhttpd)'))
-				: E('span', { 'style': 'color:#7f8c8d;font-weight:bold' }, _('Not Generated Yet'));
+				? E('span', { 'style': 'color:#27ae60;font-weight:bold' }, _('静态托管就绪（复用 uhttpd）'))
+				: E('span', { 'style': 'color:#7f8c8d;font-weight:bold' }, _('尚未生成（请点击「立即生成 / 更新」）'));
 		}
 
 		var rows = [
-			[ _('Status'), stateBadge ],
-			[ _('Mode'), st.mode === 'server' ? _('Built-in HTTP Server') : _('Static Hosting (--static / uhttpd)') ],
-			[ _('Access Prefix'), st.base_url ? E('a', { 'href': st.base_url + '/fongmi.m3u', 'target': '_blank' }, st.base_url) : '-' ],
-			[ _('Output Directory'), E('code', {}, st.out_dir || '/www/iptv') ]
+			[ _('当前状态'), stateBadge ],
+			[ _('运行模式'), st.mode === 'server' ? _('内置 HTTP 服务模式') : _('静态托管模式（--static / 复用 uhttpd）') ],
+			[ _('对外访问前缀'), st.base_url ? E('a', { 'href': st.base_url + '/fongmi.m3u', 'target': '_blank' }, st.base_url) : '-' ],
+			[ _('输出目录'), E('code', {}, st.out_dir || '/www/iptv') ]
 		];
 
 		if (meta) {
 			rows.push([
-				_('Generated Summary'),
+				_('生成概览'),
 				E('span', {}, [
-					E('strong', {}, String(meta.channels || 0)), ' ' + _('channels') + ' · ',
-					E('strong', {}, String(meta.groups || 0)), ' ' + _('groups') + ' · ',
-					_('Catchup') + ' ', E('strong', {}, String(meta.with_catchup || 0)), ' · ',
-					_('Logos') + ' ', E('strong', {}, String(meta.with_logo || 0))
+					E('strong', {}, String(meta.channels || 0)), ' ' + _('个频道') + ' · ',
+					E('strong', {}, String(meta.groups || 0)), ' ' + _('个分组') + ' · ',
+					_('支持回看') + ' ', E('strong', {}, String(meta.with_catchup || 0)), ' · ',
+					_('本地台标') + ' ', E('strong', {}, String(meta.with_logo || 0))
 				])
 			]);
-			rows.push([ _('EPG Coverage'), (meta.epg_span || '-') + ' (' + (meta.epg_programs || 0) + ' ' + _('programs') + ')' ]);
-			rows.push([ _('Selected CDN'), E('code', {}, meta.cdn || '-') ]);
-			rows.push([ _('Last Updated'), meta.updated || '-' ]);
+			rows.push([ _('节目单范围'), (meta.epg_span || '-') + '（' + (meta.epg_programs || 0) + ' ' + _('条节目') + '）' ]);
+			rows.push([ _('优选 CDN'), E('code', {}, meta.cdn || '-') ]);
+			rows.push([ _('最后更新时间'), meta.updated || '-' ]);
 		}
 
 		return E('table', { 'class': 'table' }, rows.map(function(r) {
@@ -143,11 +143,11 @@ return view.extend({
 		var files = (fileRes && fileRes.files) ? fileRes.files : [];
 		var rows = [
 			E('tr', { 'class': 'tr table-titles' }, [
-				E('th', { 'class': 'th' }, _('File')),
-				E('th', { 'class': 'th' }, _('Description')),
-				E('th', { 'class': 'th' }, _('Size')),
-				E('th', { 'class': 'th' }, _('Updated')),
-				E('th', { 'class': 'th' }, _('URL & Actions'))
+				E('th', { 'class': 'th' }, _('文件名')),
+				E('th', { 'class': 'th' }, _('用途说明')),
+				E('th', { 'class': 'th' }, _('大小')),
+				E('th', { 'class': 'th' }, _('修改时间')),
+				E('th', { 'class': 'th' }, _('访问地址与操作'))
 			])
 		];
 
@@ -159,22 +159,22 @@ return view.extend({
 					'href': f.url,
 					'target': '_blank',
 					'style': 'margin-right:6px'
-				}, _('Open')));
+				}, _('打开')));
 				actionNodes.push(E('button', {
 					'type': 'button',
 					'class': 'cbi-button cbi-button-apply',
 					'style': 'margin-right:6px',
 					'click': function() { copyText(f.url, f.name); }
-				}, _('Copy URL')));
+				}, _('复制链接')));
 				if (f.previewable) {
 					actionNodes.push(E('button', {
 						'type': 'button',
 						'class': 'cbi-button cbi-button-action',
 						'click': function() { self.switchPreview(f.name); }
-					}, _('Preview')));
+					}, _('预览内容')));
 				}
 			} else {
-				actionNodes.push(E('span', { 'style': 'color:#999' }, _('Not generated')));
+				actionNodes.push(E('span', { 'style': 'color:#999' }, _('未生成')));
 			}
 
 			rows.push(E('tr', { 'class': 'tr' }, [
@@ -207,7 +207,7 @@ return view.extend({
 
 		var metaEl = document.getElementById('jsyd-preview-meta');
 		var preEl = document.getElementById('jsyd-preview-box');
-		if (metaEl) metaEl.textContent = _('Loading ') + target + '...';
+		if (metaEl) metaEl.textContent = _('正在加载 ') + (target === '__log__' ? _('运行日志') : target) + '...';
 
 		var prom = (target === '__log__')
 			? callLog(150)
@@ -217,17 +217,17 @@ return view.extend({
 			if (!preEl || !metaEl) return;
 			if (!res || !res.exists) {
 				self.lastPreviewText = '';
-				metaEl.textContent = (target === '__log__') ? _('No log output yet.') : (_('File not generated yet: ') + target);
+				metaEl.textContent = (target === '__log__') ? _('暂无运行日志。') : (_('文件尚未生成：') + target);
 				preEl.textContent = (target === '__log__')
-					? _('Click "Generate Now" above to run jsyd-iptv and view live output here.')
-					: _('Click "Generate Now" above to generate M3U / EPG files.');
+					? _('点击上方「立即生成 / 更新」即可启动 Go 程序并在此实时查看日志。')
+					: _('点击上方「立即生成 / 更新」按钮，生成完成后将自动在此显示 M3U 等文件内容。');
 				return;
 			}
 			self.lastPreviewText = res.content || '';
-			var info = (target === '__log__' ? _('Execution Log') : res.name) +
+			var info = (target === '__log__' ? _('运行日志') : res.name) +
 				' · ' + formatBytes(res.total_bytes || 0);
-			if (res.shown_lines) info += ' · ' + _('Showing first ') + res.shown_lines + ' ' + _('lines');
-			if (res.truncated) info += ' (' + _('truncated') + ')';
+			if (res.shown_lines) info += ' · ' + _('显示前 ') + res.shown_lines + ' ' + _('行');
+			if (res.truncated) info += '（' + _('已截断，点上方「打开」查看完整文件') + '）';
 			metaEl.textContent = info;
 			preEl.textContent = res.content || '';
 			if (target === '__log__') {
@@ -257,7 +257,7 @@ return view.extend({
 			var genBtn = document.getElementById('jsyd-btn-generate');
 			if (genBtn) {
 				genBtn.disabled = !!st.generating;
-				genBtn.textContent = st.generating ? _('Generating...') : _('Generate Now');
+				genBtn.textContent = st.generating ? _('正在生成...') : _('立即生成 / 更新');
 			}
 
 			if (st.generating) {
@@ -265,7 +265,7 @@ return view.extend({
 				self.switchPreview('__log__');
 			} else if (self.wasGenerating) {
 				self.wasGenerating = false;
-				ui.addNotification(null, E('p', _('Generation finished! Playlist files have been refreshed below.')), 'info');
+				ui.addNotification(null, E('p', _('生成完成！下方产物列表与预览内容已自动刷新。')), 'info');
 				self.switchPreview('fongmi.m3u');
 			}
 		});
@@ -277,12 +277,12 @@ return view.extend({
 			if (res && res.started) {
 				self.wasGenerating = true;
 				ui.addNotification(null, E('p', action === 'test-cdn'
-					? _('Started CDN speed test in background...')
-					: _('Started playlist & EPG generation in background...')), 'info');
+					? _('已在后台启动 CDN 测速，下方将实时显示日志...')
+					: _('已在后台启动直播源与节目单生成，下方将实时显示日志...')), 'info');
 				self.switchPreview('__log__');
 				self.refreshAll();
 			} else {
-				ui.addNotification(null, E('p', (res && res.message) || _('Failed to start task')), 'warning');
+				ui.addNotification(null, E('p', (res && res.message) || _('启动任务失败')), 'warning');
 			}
 		});
 	},
@@ -293,7 +293,6 @@ return view.extend({
 		var fileRes = data[2] || {};
 		var initPreview = data[3] || {};
 
-		// 1. Top dashboard & generated files viewer
 		var previewTabs = [
 			{ id: 'fongmi.m3u',  label: 'fongmi.m3u' },
 			{ id: 'diyp.txt',    label: 'diyp.txt' },
@@ -301,24 +300,23 @@ return view.extend({
 			{ id: 'tvbox.json',  label: 'tvbox.json' },
 			{ id: '.meta.json',  label: '.meta.json' },
 			{ id: 'epg.xml',     label: 'epg.xml' },
-			{ id: '__log__',     label: _('Run Log') }
+			{ id: '__log__',     label: _('运行日志') }
 		];
 
 		this.lastPreviewText = initPreview.content || '';
 		var initMetaText = initPreview.exists
 			? ('fongmi.m3u · ' + formatBytes(initPreview.total_bytes || 0) +
-				(initPreview.shown_lines ? (' · ' + _('Showing first ') + initPreview.shown_lines + ' ' + _('lines')) : '') +
-				(initPreview.truncated ? (' (' + _('truncated') + ')') : ''))
-			: _('File not generated yet: fongmi.m3u');
+				(initPreview.shown_lines ? (' · ' + _('显示前 ') + initPreview.shown_lines + ' ' + _('行')) : '') +
+				(initPreview.truncated ? ('（' + _('已截断，点上方「打开」查看完整文件') + '）') : ''))
+			: (_('文件尚未生成：') + 'fongmi.m3u');
 
 		var dashboard = E('div', { 'class': 'cbi-map' }, [
-			E('h2', {}, _('Jiangsu Mobile IPTV')),
+			E('h2', {}, _('江苏移动 IPTV')),
 			E('div', { 'class': 'cbi-map-descr' },
-				_('Invoke jsyd-iptv (Go) to fetch channels, logos, and 8-day EPG, generate M3U / DIYP / FongMi / TVBox playlists, and inspect outputs directly.')),
+				_('调用 jsyd-iptv（Go）抓取频道、本地化台标与 8 天节目单，生成 M3U / DIYP / FongMi / TVBox 源，并在页面内直接查看与复制。')),
 
-			// Status + Actions
 			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, _('Status & Quick Actions')),
+				E('h3', {}, _('运行状态与快捷操作')),
 				E('div', { 'style': 'margin:0 0 12px 0;display:flex;flex-wrap:wrap;gap:8px' }, [
 					E('button', {
 						'id': 'jsyd-btn-generate',
@@ -326,30 +324,28 @@ return view.extend({
 						'class': 'cbi-button cbi-button-apply',
 						'disabled': st.generating ? 'disabled' : null,
 						'click': function() { self.triggerAction('once'); }
-					}, st.generating ? _('Generating...') : _('Generate Now')),
+					}, st.generating ? _('正在生成...') : _('立即生成 / 更新')),
 					E('button', {
 						'type': 'button',
 						'class': 'cbi-button cbi-button-action',
 						'click': function() { self.triggerAction('test-cdn'); }
-					}, _('Test CDN Only')),
+					}, _('仅测速 CDN')),
 					E('button', {
 						'type': 'button',
 						'class': 'cbi-button cbi-button-neutral',
 						'click': function() { self.refreshAll().then(function() { self.switchPreview(self.activePreview); }); }
-					}, _('Refresh'))
+					}, _('刷新'))
 				]),
 				E('div', { 'id': 'jsyd-status-wrap' }, this.renderStatusCard(st))
 			]),
 
-			// Generated Files Table
 			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, _('Generated Files & URLs')),
+				E('h3', {}, _('生成产物与访问地址')),
 				E('div', { 'id': 'jsyd-files-wrap' }, this.renderFilesTable(fileRes))
 			]),
 
-			// Inline Content Preview
 			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, _('Output Preview')),
+				E('h3', {}, _('生成内容在线预览')),
 				E('div', {
 					'id': 'jsyd-preview-tabs',
 					'style': 'display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;align-items:center'
@@ -369,7 +365,7 @@ return view.extend({
 							if (self.lastPreviewText)
 								copyText(self.lastPreviewText, self.activePreview);
 						}
-					}, _('Copy Content'))
+					}, _('复制内容'))
 				])),
 				E('div', {
 					'id': 'jsyd-preview-meta',
@@ -380,30 +376,29 @@ return view.extend({
 					'style': 'max-height:420px;overflow:auto;padding:12px;background:#1e1e1e;color:#e6e6e6;border-radius:4px;font-size:12px;line-height:1.45;white-space:pre;margin:0'
 				}, initPreview.exists
 					? (initPreview.content || '')
-					: _('Click "Generate Now" above to generate M3U / EPG files.'))
+					: _('点击上方「立即生成 / 更新」按钮，生成完成后将自动在此显示 M3U 等文件内容。'))
 			])
 		]);
 
-		// 2. UCI Settings Form
-		var m = new form.Map('jsyd-iptv', _('Configuration'),
-			_('Save & Apply updates /etc/config/jsyd-iptv and reloads cron / service automatically.'));
+		var m = new form.Map('jsyd-iptv', _('参数配置'),
+			_('保存并应用后会写入 /etc/config/jsyd-iptv 并自动重载定时任务或服务。'));
 
-		var s = m.section(form.NamedSection, 'main', 'jsyd_iptv', _('Generator Settings'));
+		var s = m.section(form.NamedSection, 'main', 'jsyd_iptv', _('生成器设置'));
 		s.addremove = false;
 
 		var o;
 
-		o = s.option(form.Flag, 'enabled', _('Enable Auto-Update / Service'),
-			_('Static mode registers a cron job; Server mode runs jsyd-iptv as a procd service.'));
+		o = s.option(form.Flag, 'enabled', _('启用自动更新 / 服务'),
+			_('静态模式自动写入 cron 定时任务（零常驻内存）；服务模式由 procd 守护运行。'));
 		o.rmempty = false;
 		o.default = '1';
 
-		o = s.option(form.ListValue, 'mode', _('Run Mode'));
-		o.value('static', _('Static Hosting (--static, via router uhttpd, zero resident RAM)'));
-		o.value('server', _('Built-in HTTP Server (procd daemon, supports /epg.php & DIYP catchup proxy)'));
+		o = s.option(form.ListValue, 'mode', _('运行模式'));
+		o.value('static', _('静态托管模式（--static，复用路由器 uhttpd，零常驻内存）'));
+		o.value('server', _('内置 HTTP 服务模式（procd 常驻，支持 /epg.php 与 DIYP 回看中转）'));
 		o.default = 'static';
 
-		o = s.option(form.ListValue, 'city', _('Local City Group (--city)'));
+		o = s.option(form.ListValue, 'city', _('本地组归属地市（--city）'));
 		var cities = [
 			['320600', '南通 (320600)'], ['320100', '南京 (320100)'], ['320200', '无锡 (320200)'],
 			['320300', '徐州 (320300)'], ['320400', '常州 (320400)'], ['320500', '苏州 (320500)'],
@@ -414,41 +409,41 @@ return view.extend({
 		cities.forEach(function(c) { o.value(c[0], c[1]); });
 		o.default = '320600';
 
-		o = s.option(form.Value, 'out_dir', _('Output Directory (--out)'),
-			_('In static mode, keep under /www/ (e.g. /www/iptv) so uhttpd serves http://<router-ip>/iptv/.'));
+		o = s.option(form.Value, 'out_dir', _('输出目录（--out）'),
+			_('静态模式下建议保持在 /www/ 下（默认 /www/iptv，约占 37 MB 含 2200+ 拆分 EPG 文件；overlay 小于 150 MB 建议指到外挂存储或改用服务模式）。'));
 		o.default = '/www/iptv';
 		o.rmempty = false;
 
-		o = s.option(form.Value, 'data_dir', _('Data / Cache Directory (--data-dir)'),
-			_('Stores cdn.txt speed-test cache (and logo/ in server mode).'));
-		o.default = '/var/lib/jsyd-iptv';
+		o = s.option(form.Value, 'data_dir', _('数据与缓存目录（--data-dir）'),
+			_('存放 cdn.txt 测速缓存与服务模式台标；默认 /usr/lib/jsyd-iptv（持久保存在 overlay，重启不丢失）。'));
+		o.default = '/usr/lib/jsyd-iptv';
 		o.rmempty = false;
 
-		o = s.option(form.Value, 'base_url', _('External Base URL (--base-url)'),
-			_('Optional. Leave empty to auto-detect from router LAN IP (e.g. http://192.168.1.1/iptv).'));
+		o = s.option(form.Value, 'base_url', _('对外访问前缀（--base-url）'),
+			_('留空自动按路由器 LAN IP 拼接（如 http://192.168.1.1/iptv）。'));
 		o.placeholder = 'http://192.168.1.1/iptv';
 
-		o = s.option(form.Value, 'port', _('HTTP Listen Port (--port)'));
+		o = s.option(form.Value, 'port', _('HTTP 监听端口（--port）'));
 		o.datatype = 'port';
 		o.default = '12123';
 		o.depends('mode', 'server');
 
-		o = s.option(form.Value, 'schedule', _('Daily Schedule (--schedule)'),
-			_('24-hour format, e.g. 03:30 or 03:30,15:30; enter off to disable automatic schedule.'));
+		o = s.option(form.Value, 'schedule', _('每日定时更新时间（--schedule）'),
+			_('24 小时制，例如 03:30 或 03:30,15:30；填 off 关闭自动定时。'));
 		o.default = '03:30';
 
-		o = s.option(form.Flag, 'extra', _('Include 25 Extra Carousel Channels (--extra)'));
+		o = s.option(form.Flag, 'extra', _('纳入 25 个额外轮播频道（--extra）'));
 		o.default = '0';
 
-		o = s.option(form.Flag, 'multicast', _('Include Multicast Streams (--multicast)'));
+		o = s.option(form.Flag, 'multicast', _('额外写入组播线路（--multicast）'));
 		o.default = '0';
 
-		o = s.option(form.Flag, 'split_epg', _('Split Per-Channel EPG JSON (--split-epg)'),
-			_('Automatically enabled in static mode.'));
+		o = s.option(form.Flag, 'split_epg', _('额外拆分按台 EPG JSON（--split-epg）'),
+			_('静态托管模式下强制开启（不受此开关控制）；仅服务模式按此开关生效。'));
 		o.default = '0';
 
-		o = s.option(form.Value, 'epg_cache_days', _('EPG Memory Cache Days (--epg-cache-days)'),
-			_('Server mode only: 0 = disk only, 2 = low-memory default, 8 = full cache.'));
+		o = s.option(form.Value, 'epg_cache_days', _('EPG 内存缓存天数（--epg-cache-days）'),
+			_('仅内置服务模式生效：0=纯读盘，2=低内存默认，8=全量缓存。'));
 		o.datatype = 'range(0,8)';
 		o.default = '2';
 		o.depends('mode', 'server');

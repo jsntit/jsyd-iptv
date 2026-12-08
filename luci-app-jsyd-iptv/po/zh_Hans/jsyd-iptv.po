@@ -3,242 +3,239 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Language: zh_Hans\n"
 
+msgid "江苏移动 IPTV"
+msgstr "江苏移动 IPTV"
+
 msgid "Jiangsu Mobile IPTV"
 msgstr "江苏移动 IPTV"
 
-msgid "Invoke jsyd-iptv (Go) to fetch channels, logos, and 8-day EPG, generate M3U / DIYP / FongMi / TVBox playlists, and inspect outputs directly."
+msgid "调用 jsyd-iptv（Go）抓取频道、本地化台标与 8 天节目单，生成 M3U / DIYP / FongMi / TVBox 源，并在页面内直接查看与复制。"
 msgstr "调用 jsyd-iptv（Go）抓取频道、本地化台标与 8 天节目单，生成 M3U / DIYP / FongMi / TVBox 源，并在页面内直接查看与复制。"
 
-msgid "Status & Quick Actions"
+msgid "运行状态与快捷操作"
 msgstr "运行状态与快捷操作"
 
-msgid "Generate Now"
+msgid "立即生成 / 更新"
 msgstr "立即生成 / 更新"
 
-msgid "Generating..."
+msgid "正在生成..."
 msgstr "正在生成..."
 
-msgid "Test CDN Only"
+msgid "仅测速 CDN"
 msgstr "仅测速 CDN"
 
-msgid "Refresh"
+msgid "刷新"
 msgstr "刷新"
 
-msgid "Status"
+msgid "当前状态"
 msgstr "当前状态"
 
-msgid "Mode"
+msgid "运行模式"
 msgstr "运行模式"
 
-msgid "Access Prefix"
+msgid "对外访问前缀"
 msgstr "对外访问前缀"
 
-msgid "Output Directory"
+msgid "输出目录"
 msgstr "输出目录"
 
-msgid "Generated Summary"
+msgid "生成概览"
 msgstr "生成概览"
 
-msgid "channels"
+msgid "个频道"
 msgstr "个频道"
 
-msgid "groups"
+msgid "个分组"
 msgstr "个分组"
 
-msgid "Catchup"
+msgid "支持回看"
 msgstr "支持回看"
 
-msgid "Logos"
+msgid "本地台标"
 msgstr "本地台标"
 
-msgid "EPG Coverage"
+msgid "节目单范围"
 msgstr "节目单范围"
 
-msgid "programs"
+msgid "条节目"
 msgstr "条节目"
 
-msgid "Selected CDN"
+msgid "优选 CDN"
 msgstr "优选 CDN"
 
-msgid "Last Updated"
+msgid "最后更新时间"
 msgstr "最后更新时间"
 
-msgid "Binary /usr/bin/jsyd-iptv missing"
+msgid "缺少可执行文件 /usr/bin/jsyd-iptv"
 msgstr "缺少可执行文件 /usr/bin/jsyd-iptv"
 
-msgid "Generating playlist & EPG..."
+msgid "正在抓取频道并生成直播源与节目单..."
 msgstr "正在抓取频道并生成直播源与节目单..."
 
-msgid "HTTP Server Running"
+msgid "内置 HTTP 服务运行中"
 msgstr "内置 HTTP 服务运行中"
 
-msgid "HTTP Server Stopped"
+msgid "内置 HTTP 服务未运行"
 msgstr "内置 HTTP 服务未运行"
 
-msgid "Static Mode Ready (uhttpd)"
+msgid "静态托管就绪（复用 uhttpd）"
 msgstr "静态托管就绪（复用 uhttpd）"
 
-msgid "Not Generated Yet"
+msgid "尚未生成（请点击「立即生成 / 更新」）"
 msgstr "尚未生成（请点击「立即生成 / 更新」）"
 
-msgid "Built-in HTTP Server"
+msgid "内置 HTTP 服务模式"
 msgstr "内置 HTTP 服务模式"
 
-msgid "Static Hosting (--static / uhttpd)"
+msgid "静态托管模式（--static / 复用 uhttpd）"
 msgstr "静态托管模式（--static / 复用 uhttpd）"
 
-msgid "Generated Files & URLs"
+msgid "生成产物与访问地址"
 msgstr "生成产物与访问地址"
 
-msgid "File"
+msgid "文件名"
 msgstr "文件名"
 
-msgid "Description"
+msgid "用途说明"
 msgstr "用途说明"
 
-msgid "Size"
+msgid "大小"
 msgstr "大小"
 
-msgid "Updated"
+msgid "修改时间"
 msgstr "修改时间"
 
-msgid "URL & Actions"
-msgstr "地址与操作"
+msgid "访问地址与操作"
+msgstr "访问地址与操作"
 
-msgid "Open"
+msgid "打开"
 msgstr "打开"
 
-msgid "Copy URL"
+msgid "复制链接"
 msgstr "复制链接"
 
-msgid "Preview"
+msgid "预览内容"
 msgstr "预览内容"
 
-msgid "Not generated"
+msgid "未生成"
 msgstr "未生成"
 
-msgid "Output Preview"
+msgid "生成内容在线预览"
 msgstr "生成内容在线预览"
 
-msgid "Run Log"
+msgid "运行日志"
 msgstr "运行日志"
 
-msgid "Copy Content"
+msgid "复制内容"
 msgstr "复制内容"
 
-msgid "Execution Log"
-msgstr "运行日志"
-
-msgid "Showing first "
-msgstr "显示前 "
-
-msgid "lines"
-msgstr "行"
-
-msgid "truncated"
-msgstr "已截断，点上方「打开」查看完整文件"
-
-msgid "Loading "
+msgid "正在加载 "
 msgstr "正在加载 "
 
-msgid "No log output yet."
+msgid "暂无运行日志。"
 msgstr "暂无运行日志。"
 
-msgid "File not generated yet: "
+msgid "文件尚未生成："
 msgstr "文件尚未生成："
 
-msgid "Click \"Generate Now\" above to run jsyd-iptv and view live output here."
+msgid "显示前 "
+msgstr "显示前 "
+
+msgid "行"
+msgstr "行"
+
+msgid "已截断，点上方「打开」查看完整文件"
+msgstr "已截断，点上方「打开」查看完整文件"
+
+msgid "点击上方「立即生成 / 更新」即可启动 Go 程序并在此实时查看日志。"
 msgstr "点击上方「立即生成 / 更新」即可启动 Go 程序并在此实时查看日志。"
 
-msgid "Click \"Generate Now\" above to generate M3U / EPG files."
+msgid "点击上方「立即生成 / 更新」按钮，生成完成后将自动在此显示 M3U 等文件内容。"
 msgstr "点击上方「立即生成 / 更新」按钮，生成完成后将自动在此显示 M3U 等文件内容。"
 
-msgid "Copied to clipboard: "
+msgid "已复制到剪贴板："
 msgstr "已复制到剪贴板："
 
-msgid "Copy failed, please copy manually."
+msgid "复制失败，请手动复制。"
 msgstr "复制失败，请手动复制。"
 
-msgid "Generation finished! Playlist files have been refreshed below."
+msgid "生成完成！下方产物列表与预览内容已自动刷新。"
 msgstr "生成完成！下方产物列表与预览内容已自动刷新。"
 
-msgid "Started CDN speed test in background..."
+msgid "已在后台启动 CDN 测速，下方将实时显示日志..."
 msgstr "已在后台启动 CDN 测速，下方将实时显示日志..."
 
-msgid "Started playlist & EPG generation in background..."
+msgid "已在后台启动直播源与节目单生成，下方将实时显示日志..."
 msgstr "已在后台启动直播源与节目单生成，下方将实时显示日志..."
 
-msgid "Failed to start task"
+msgid "启动任务失败"
 msgstr "启动任务失败"
 
-msgid "Configuration"
+msgid "参数配置"
 msgstr "参数配置"
 
-msgid "Save & Apply updates /etc/config/jsyd-iptv and reloads cron / service automatically."
+msgid "保存并应用后会写入 /etc/config/jsyd-iptv 并自动重载定时任务或服务。"
 msgstr "保存并应用后会写入 /etc/config/jsyd-iptv 并自动重载定时任务或服务。"
 
-msgid "Generator Settings"
+msgid "生成器设置"
 msgstr "生成器设置"
 
-msgid "Enable Auto-Update / Service"
+msgid "启用自动更新 / 服务"
 msgstr "启用自动更新 / 服务"
 
-msgid "Static mode registers a cron job; Server mode runs jsyd-iptv as a procd service."
+msgid "静态模式自动写入 cron 定时任务（零常驻内存）；服务模式由 procd 守护运行。"
 msgstr "静态模式自动写入 cron 定时任务（零常驻内存）；服务模式由 procd 守护运行。"
 
-msgid "Run Mode"
-msgstr "运行模式"
-
-msgid "Static Hosting (--static, via router uhttpd, zero resident RAM)"
+msgid "静态托管模式（--static，复用路由器 uhttpd，零常驻内存）"
 msgstr "静态托管模式（--static，复用路由器 uhttpd，零常驻内存）"
 
-msgid "Built-in HTTP Server (procd daemon, supports /epg.php & DIYP catchup proxy)"
+msgid "内置 HTTP 服务模式（procd 常驻，支持 /epg.php 与 DIYP 回看中转）"
 msgstr "内置 HTTP 服务模式（procd 常驻，支持 /epg.php 与 DIYP 回看中转）"
 
-msgid "Local City Group (--city)"
+msgid "本地组归属地市（--city）"
 msgstr "本地组归属地市（--city）"
 
-msgid "Output Directory (--out)"
+msgid "输出目录（--out）"
 msgstr "输出目录（--out）"
 
-msgid "In static mode, keep under /www/ (e.g. /www/iptv) so uhttpd serves http://<router-ip>/iptv/."
-msgstr "静态模式下请保持在 /www/ 下（默认 /www/iptv），即可直接通过 http://<路由器IP>/iptv/ 访问。"
+msgid "静态模式下建议保持在 /www/ 下（默认 /www/iptv，约占 37 MB 含 2200+ 拆分 EPG 文件；overlay 小于 150 MB 建议指到外挂存储或改用服务模式）。"
+msgstr "静态模式下建议保持在 /www/ 下（默认 /www/iptv，约占 37 MB 含 2200+ 拆分 EPG 文件；overlay 小于 150 MB 建议指到外挂存储或改用服务模式）。"
 
-msgid "Data / Cache Directory (--data-dir)"
+msgid "数据与缓存目录（--data-dir）"
 msgstr "数据与缓存目录（--data-dir）"
 
-msgid "Stores cdn.txt speed-test cache (and logo/ in server mode)."
-msgstr "用于存放 cdn.txt 测速缓存（服务模式下也存放 logo/）。"
+msgid "存放 cdn.txt 测速缓存与服务模式台标；默认 /usr/lib/jsyd-iptv（持久保存在 overlay，重启不丢失）。"
+msgstr "存放 cdn.txt 测速缓存与服务模式台标；默认 /usr/lib/jsyd-iptv（持久保存在 overlay，重启不丢失）。"
 
-msgid "External Base URL (--base-url)"
+msgid "对外访问前缀（--base-url）"
 msgstr "对外访问前缀（--base-url）"
 
-msgid "Optional. Leave empty to auto-detect from router LAN IP (e.g. http://192.168.1.1/iptv)."
+msgid "留空自动按路由器 LAN IP 拼接（如 http://192.168.1.1/iptv）。"
 msgstr "留空自动按路由器 LAN IP 拼接（如 http://192.168.1.1/iptv）。"
 
-msgid "HTTP Listen Port (--port)"
+msgid "HTTP 监听端口（--port）"
 msgstr "HTTP 监听端口（--port）"
 
-msgid "Daily Schedule (--schedule)"
+msgid "每日定时更新时间（--schedule）"
 msgstr "每日定时更新时间（--schedule）"
 
-msgid "24-hour format, e.g. 03:30 or 03:30,15:30; enter off to disable automatic schedule."
+msgid "24 小时制，例如 03:30 或 03:30,15:30；填 off 关闭自动定时。"
 msgstr "24 小时制，例如 03:30 或 03:30,15:30；填 off 关闭自动定时。"
 
-msgid "Include 25 Extra Carousel Channels (--extra)"
+msgid "纳入 25 个额外轮播频道（--extra）"
 msgstr "纳入 25 个额外轮播频道（--extra）"
 
-msgid "Include Multicast Streams (--multicast)"
+msgid "额外写入组播线路（--multicast）"
 msgstr "额外写入组播线路（--multicast）"
 
-msgid "Split Per-Channel EPG JSON (--split-epg)"
+msgid "额外拆分按台 EPG JSON（--split-epg）"
 msgstr "额外拆分按台 EPG JSON（--split-epg）"
 
-msgid "Automatically enabled in static mode."
-msgstr "静态托管模式下默认自动开启。"
+msgid "静态托管模式下强制开启（不受此开关控制）；仅服务模式按此开关生效。"
+msgstr "静态托管模式下强制开启（不受此开关控制）；仅服务模式按此开关生效。"
 
-msgid "EPG Memory Cache Days (--epg-cache-days)"
+msgid "EPG 内存缓存天数（--epg-cache-days）"
 msgstr "EPG 内存缓存天数（--epg-cache-days）"
 
-msgid "Server mode only: 0 = disk only, 2 = low-memory default, 8 = full cache."
+msgid "仅内置服务模式生效：0=纯读盘，2=低内存默认，8=全量缓存。"
 msgstr "仅内置服务模式生效：0=纯读盘，2=低内存默认，8=全量缓存。"

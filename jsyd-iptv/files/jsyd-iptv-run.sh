@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 # Wrapper that reads /etc/config/jsyd-iptv and invokes /usr/bin/jsyd-iptv
-
-set -u
+# 注意：不能用 set -u。/lib/functions.sh 的 config_load/config_get 会裸引用
+# 动态变量（IPKG_INSTROOT、CONFIG_LIST_STATE 等），set -u 下必然中断。
 
 . /lib/functions.sh
 
@@ -16,7 +16,7 @@ config_load jsyd-iptv
 config_get MODE main mode "static"
 config_get CITY main city "320600"
 config_get OUT_DIR main out_dir "/www/iptv"
-config_get DATA_DIR main data_dir "/var/lib/jsyd-iptv"
+config_get DATA_DIR main data_dir "/usr/lib/jsyd-iptv"
 config_get BASE_URL main base_url ""
 config_get PORT main port "12123"
 config_get SCHEDULE main schedule "03:30"
