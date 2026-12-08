@@ -397,6 +397,7 @@ return view.extend({
 		o.value('static', _('静态托管模式（--static，复用路由器 uhttpd，零常驻内存）'));
 		o.value('server', _('内置 HTTP 服务模式（procd 常驻，支持 /epg.php 与 DIYP 回看中转）'));
 		o.default = 'static';
+		o.rmempty = false;
 
 		o = s.option(form.ListValue, 'city', _('本地组归属地市（--city）'));
 		var cities = [
@@ -408,6 +409,7 @@ return view.extend({
 		];
 		cities.forEach(function(c) { o.value(c[0], c[1]); });
 		o.default = '320600';
+		o.rmempty = false;
 
 		o = s.option(form.Value, 'out_dir', _('输出目录（--out）'),
 			_('静态模式下建议保持在 /www/ 下（默认 /www/iptv，约占 37 MB 含 2200+ 拆分 EPG 文件；overlay 小于 150 MB 建议指到外挂存储或改用服务模式）。'));
@@ -431,16 +433,20 @@ return view.extend({
 		o = s.option(form.Value, 'schedule', _('每日定时更新时间（--schedule）'),
 			_('24 小时制，例如 03:30 或 03:30,15:30；填 off 关闭自动定时。'));
 		o.default = '03:30';
+		o.rmempty = false;
 
 		o = s.option(form.Flag, 'extra', _('纳入 25 个额外轮播频道（--extra）'));
 		o.default = '0';
+		o.rmempty = false;
 
 		o = s.option(form.Flag, 'multicast', _('额外写入组播线路（--multicast）'));
 		o.default = '0';
+		o.rmempty = false;
 
 		o = s.option(form.Flag, 'split_epg', _('额外拆分按台 EPG JSON（--split-epg）'),
 			_('静态托管模式下强制开启（不受此开关控制）；仅服务模式按此开关生效。'));
 		o.default = '0';
+		o.rmempty = false;
 
 		o = s.option(form.Value, 'epg_cache_days', _('EPG 内存缓存天数（--epg-cache-days）'),
 			_('仅内置服务模式生效：0=纯读盘，2=低内存默认，8=全量缓存。'));

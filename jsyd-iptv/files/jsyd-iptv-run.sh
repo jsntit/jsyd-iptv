@@ -12,11 +12,38 @@ PID_FILE="/tmp/jsyd-iptv-gen.pid"
 
 ACTION="${1:-once}"
 
-# 自动迁移 r1 老配置中位于 tmpfs 的 /var/lib/jsyd-iptv 到 overlay 持久目录
+ensure_uci_default() {
+	local key="$1" val="$2"
+	if ! uci -q get "jsyd-iptv.main.${key}" >/dev/null 2>&1; then
+		uci set "jsyd-iptv.main.${key}=${val}"
+		UCI_DIRTY=1
+	fi
+}
+
+# 补齐 apk 升级后缺失的默认项并自动迁移 r1 的 tmpfs data_dir
+UCI_DIRTY=0
+[ -f /etc/config/jsyd-iptv ] || touch /etc/config/jsyd-iptv
+if ! uci -q get jsyd-iptv.main >/dev/null 2>&1; then
+	uci set jsyd-iptv.main='jsyd_iptv'
+	UCI_DIRTY=1
+fi
 if [ "$(uci -q get jsyd-iptv.main.data_dir 2>/dev/null)" = "/var/lib/jsyd-iptv" ]; then
 	uci set jsyd-iptv.main.data_dir='/usr/lib/jsyd-iptv'
-	uci commit jsyd-iptv
+	UCI_DIRTY=1
 fi
+ensure_uci_default enabled        '1'
+ensure_uci_default mode           'static'
+ensure_uci_default city           '320600'
+ensure_uci_default out_dir        '/www/iptv'
+ensure_uci_default data_dir       '/usr/lib/jsyd-iptv'
+ensure_uci_default base_url       ''
+ensure_uci_default port           '12123'
+ensure_uci_default schedule       '03:30'
+ensure_uci_default extra          '0'
+ensure_uci_default multicast      '0'
+ensure_uci_default split_epg      '0'
+ensure_uci_default epg_cache_days '2'
+[ "$UCI_DIRTY" = "1" ] && uci commit jsyd-iptv
 
 config_load jsyd-iptv
 config_get MODE main mode "static"
