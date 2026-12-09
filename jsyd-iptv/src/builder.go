@@ -80,7 +80,8 @@ func buildOutputs(out, cdn string, chs []Channel, progs []Program, stamp, base, 
 		return 0, err
 	}
 	base = strings.TrimRight(base, "/")
-	emitSplit := splitEPG || staticMode
+	// 仅在显式开启 --split-epg 时落盘 2200+ 按台 EPG 小文件（FongMi/TVBox 静态托管使用 epg.xml，省约 20 MB 闪存）
+	emitSplit := splitEPG
 
 	// ---------- fongmi.m3u ----------
 	var m3u strings.Builder
@@ -423,7 +424,7 @@ func sampleChannels(rnd *rand.Rand, src []Channel, n int) []Channel {
 	return out
 }
 
-func validateBuild(out string, chs []Channel, cdn, logoDir string, staticMode bool) (bool, map[string]any) {
+func validateBuild(out string, chs []Channel, cdn, logoDir string, staticMode, splitEPG bool) (bool, map[string]any) {
 	rnd := rand.New(rand.NewSource(7))
 	seen := make(map[string]bool)
 	sample := make([]Channel, 0, 24)
@@ -497,7 +498,7 @@ func validateBuild(out string, chs []Channel, cdn, logoDir string, staticMode bo
 		}
 	}
 	for _, c := range sampleChannels(rnd, chs, 4) {
-		if staticMode {
+		if splitEPG {
 			if b, err := os.ReadFile(filepath.Join(out, "epg", c.UUID, day+".json")); err == nil {
 				var j1 struct {
 					Date    string   `json:"date"`
@@ -543,11 +544,12 @@ func validateBuild(out string, chs []Channel, cdn, logoDir string, staticMode bo
 		}
 	}
 
-	// 隐私 + 静态残留检查
+	// 隐私 + 静态残留流式扫描（避免一次性把 ~8 MB epg.xml 整块读入内存）
 	var leaks, dynLeaks []string
 	staticCheckFiles := map[string]bool{
 		"fongmi.m3u": true, "fongmi.json": true, "tvbox.json": true, "diyp.txt": true, ".meta.json": true,
 	}
+	scanBuf := make([]byte, 64*1024)
 	_ = filepath.Walk(out, func(p string, info os.FileInfo, err error) error {
 		if err != nil || info.IsDir() {
 			return nil
@@ -557,18 +559,34 @@ func validateBuild(out string, chs []Channel, cdn, logoDir string, staticMode bo
 		if ext != ".m3u" && ext != ".json" && ext != ".xml" && ext != ".txt" {
 			return nil
 		}
-		b, err := os.ReadFile(p)
+		f, err := os.Open(p)
 		if err != nil {
 			return nil
 		}
-		for _, rule := range privacyRules {
-			if rule.Re.Match(b) {
-				leaks = append(leaks, fmt.Sprintf("%s:%s", fn, rule.Name))
+		defer func() { _ = f.Close() }()
+		sc := bufio.NewScanner(f)
+		sc.Buffer(scanBuf, 4*1024*1024)
+		privHit := false
+		dynHit := false
+		checkDyn := staticMode && staticCheckFiles[fn]
+		for sc.Scan() {
+			line := sc.Bytes()
+			if !privHit {
+				for _, rule := range privacyRules {
+					if rule.Re.Match(line) {
+						leaks = append(leaks, fmt.Sprintf("%s:%s", fn, rule.Name))
+						privHit = true
+						break
+					}
+				}
+			}
+			if checkDyn && !dynHit && dynamicRouteRe.Match(line) {
+				dynLeaks = append(dynLeaks, fn)
+				dynHit = true
+			}
+			if privHit && (!checkDyn || dynHit) {
 				break
 			}
-		}
-		if staticMode && staticCheckFiles[fn] && dynamicRouteRe.Match(b) {
-			dynLeaks = append(dynLeaks, fn)
 		}
 		return nil
 	})
@@ -855,7 +873,7 @@ func runOnce(cfg Config) (int, int, error) {
 			_ = os.RemoveAll(buildDir)
 			return 0, 0, berr
 		}
-		ok, detail := validateBuild(buildDir, curChs, h, logoDir, cfg.Static)
+		ok, detail := validateBuild(buildDir, curChs, h, logoDir, cfg.Static, cfg.SplitEPG)
 		if ok {
 			metaPath := filepath.Join(buildDir, ".meta.json")
 			if mb, err := os.ReadFile(metaPath); err == nil {

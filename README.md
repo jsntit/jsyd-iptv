@@ -20,13 +20,12 @@
 
 > [!WARNING]
 > **1. `--static` 模式磁盘占用提醒**
-> 实测 `--static` 模式下 `/www/iptv` 约占用 **37.3 MB**（含 `epg/` 下约 2200+ 个按台按天拆分 JSON 文件、`epg.xml` 约 8.2 MB 及本地台标），且 `--static` 会强制预生成全部按台 EPG（不受 `split_epg` 开关控制）。
-> - **overlay 可用空间小于 150 MB 的设备请慎用**，建议将 `out_dir` 指向外挂 U 盘/存储（再软链到 `/www/iptv`），或改用 **内置 HTTP 服务模式（`server`）**（仅生成 8 个按天聚合 JSON，文件数和体积大幅下降）。
+> `r8` 起 `--static` 默认不再强制生成 2200+ 个按台拆分 EPG JSON（FongMi / TVBox / 影视仓静态托管直接使用 `epg.xml`），`/www/iptv` 仅占用约 **15–18 MB**（含 `epg.xml`、`epg/day/` 8 个聚合文件与本地台标）；若开启 `--split-epg` 则增至约 **37 MB**。
+> - **overlay 可用空间特别紧张的设备**，仍建议将 `out_dir` 指向外挂 U 盘/存储（再软链到 `/www/iptv`），或改用 **内置 HTTP 服务模式（`server`）**。
 
 > [!IMPORTANT]
-> **2. 版本同源提醒（勿混用 `go` 分支的 `v1.0.0` 裸二进制）**
-> 本分支（`openwrt`）的 Go 程序新增了 `--data-dir` 参数以配合 OpenWrt overlay 持久化；`go` 分支早期 `v1.0.0` Release 里的裸二进制**不含 `--data-dir`**，与本分支的 `/usr/libexec/jsyd-iptv-run` 脚本不兼容。
-> - **OpenWrt 用户请直接下载本分支 Actions Artifact（`jsyd-iptv-openwrt-apk`）或 `openwrt-v*` 标签 Release 里的 `.apk`（或同源附带的 `jsyd-iptv-linux-*` 裸二进制）。**
+> **2. 版本同源说明**
+> `go` 分支与 `openwrt` 分支现已同步为同一套 Go 源码（均完整支持 `--data-dir`、`SIGHUP` 热重载与 `.build.lock` 并发锁），仍建议 OpenWrt 用户优先使用本分支 Actions Artifact（`jsyd-iptv-openwrt-apk`）或 `openwrt-v*` 标签 Release 里的 `.apk`。
 
 ## 路由器安装方式（OpenWrt / ImmortalWrt 25.12 `apk`）
 

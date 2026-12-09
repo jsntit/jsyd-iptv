@@ -131,6 +131,11 @@ var (
 	gitvLiveCodeRe = regexp.MustCompile(`/gitv_live/([^/?#]+?)\.m3u8`)
 	extSplitRe     = regexp.MustCompile(`\.(?:m3u8|m3u|ts|json)`)
 	timeSuffixRe   = regexp.MustCompile(`(?i)(?:starttime|endtime)=.*$`)
+	epgPHPParamRe  = map[string]*regexp.Regexp{
+		"ch":   regexp.MustCompile(`[?&]ch=([^&]*)`),
+		"date": regexp.MustCompile(`[?&]date=([^&]*)`),
+		"fmt":  regexp.MustCompile(`[?&]fmt=([^&]*)`),
+	}
 )
 
 var logoExts = map[string]string{

@@ -198,7 +198,7 @@ func main() {
 	flag.BoolVar(&cfg.Extra, "extra", false, "纳入 25 个额外轮播频道（实测可播才保留）")
 	flag.BoolVar(&cfg.Multicast, "multicast", false, "额外写入组播线路")
 	flag.BoolVar(&cfg.SplitEPG, "split-epg", false, "额外落盘 epg/<id>/<日期>.json")
-	flag.BoolVar(&cfg.Static, "static", false, "静态托管模式（适配 uhttpd/Nginx）：替换动态路由并落盘台标与按台 EPG")
+	flag.BoolVar(&cfg.Static, "static", false, "静态托管模式（适配 uhttpd/Nginx）：替换动态路由并落盘台标（按台 EPG 需另开 --split-epg）")
 	flag.BoolVar(&cfg.TestCDN, "test-cdn", false, "仅测速 CDN 池并打印")
 	flag.IntVar(&cfg.EPGCacheDays, "epg-cache-days", 2, "服务端 EPG 内存 LRU 缓存天数（0=纯读盘，2=低内存默认，8=全量缓存）")
 	flag.StringVar(&cfg.Schedule, "schedule", "03:30", "每日定时更新时间（如 04:00、03:30,15:30，填 off 关闭内置定时）")

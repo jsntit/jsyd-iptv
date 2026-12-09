@@ -412,7 +412,7 @@ return view.extend({
 		o.rmempty = false;
 
 		o = s.option(form.Value, 'out_dir', _('输出目录（--out）'),
-			_('静态模式下建议保持在 /www/ 下（默认 /www/iptv，约占 37 MB 含 2200+ 拆分 EPG 文件；overlay 小于 150 MB 建议指到外挂存储或改用服务模式）。'));
+			_('静态模式下建议保持在 /www/ 下（默认 /www/iptv，关闭按台拆分时约占 16 MB；开启按台拆分约 37 MB，小闪存设备可指到外挂存储或改用服务模式）。'));
 		o.default = '/www/iptv';
 		o.rmempty = false;
 
@@ -444,7 +444,7 @@ return view.extend({
 		o.rmempty = false;
 
 		o = s.option(form.Flag, 'split_epg', _('额外拆分按台 EPG JSON（--split-epg）'),
-			_('静态托管模式下强制开启（不受此开关控制）；仅服务模式按此开关生效。'));
+			_('默认关闭（FongMi/TVBox 静态托管使用 epg.xml，省约 20 MB 与 2200+ 小文件）；仅定制客户端直读 /epg/<id>/<日期>.json 时开启。'));
 		o.default = '0';
 		o.rmempty = false;
 
