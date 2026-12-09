@@ -1,43 +1,55 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-江苏移动 IPTV 直播源 · 自动生成 + 发布服务（v7 / 2026-12-07）
+江苏移动 IPTV 直播源 · 自动生成 + 发布服务（v8 / 2026-12-09）
 
-一条命令：先抓平台接口 → 生成四个客户端能吃的源 → 台标落到本地 → 开 HTTP 服务 + 每天自动更新。
+一条命令：先抓平台接口 → 生成四个客户端能吃的源 → 台标落到本地 → 开 HTTP 服务 + 每天自动更新；
+也支持 --static 模式，将全部动态接口替换为静态文件路径，供 uhttpd / Nginx 等纯静态服务器托管。
 
-产物（www/ 下，台标在 logo/）：
+产物（www/ 下，普通模式台标在 <data-dir>/logo/，--static 模式台标落盘在 <out>/logo/）：
   fongmi.m3u          直播源：官方 FongMi / DIYP / TVBox 通用，台号 1..N 连续、本地台标、7 天回看
   fongmi.json         FongMi TV 配置（直播 + 8 天节目单）
   epg.xml / .gz       XMLTV 节目单（今天-6 ~ 明天，共 8 天）
-  epg/day/<日期>.json  按天聚合 JSON（内存索引同时提供 /epg/<id>/<日期>.json 与 /epg.php）
+  epg/day/<日期>.json  按天聚合 JSON（低内存 LRU 缓存同时提供 /epg/<id>/<日期>.json 与 /epg.php）
+  epg/<id>/<日期>.json 按台按天 JSON（仅显式 --split-epg 时落盘，默认关以省 ~20 MB 空间）
   diyp.txt            DIYP 影音 TXT 源
   tvbox.json          TVBox / 影视仓 配置
   .meta.json          本次生成信息（频道数 / 分组 / 13 市台数 / 自检结果）
 
 用法：
-  python3 updater.py --port 12123        生成 + 自检 + 开服务 + 每天 03:30 更新（休眠错过自动补跑）
-  python3 updater.py --once --out ./www  只生成一次
-  python3 updater.py --serve-only        只开服务（不重新生成，秒起）
-  python3 updater.py --city 320100       改“本地”组归属（默认南通 320600）
-  python3 updater.py --extra             把 245 台表里的 25 个轮播频道一起纳入（实测可播才保留）
-  python3 updater.py --multicast         额外写组播线路（默认关，需内网 IGMP）
-  python3 updater.py --split-epg         额外落盘 epg/<id>/<日期>.json（供外部静态服务器使用，默认关）
-  python3 updater.py --test-cdn          只测 CDN 池并打印
+  python3 updater_static.py --port 12123             生成 + 自检 + 开服务 + 每天 03:30 更新
+  python3 updater_static.py --once --out ./www       只生成一次（动态路由模式）
+  python3 updater_static.py --once --static --out /www/iptv --base-url http://192.168.1.1/iptv
+                                                     纯静态托管模式（适配 uhttpd / Nginx）
+  python3 updater_static.py --serve-only             只开服务（不重新生成，秒起）
+  python3 updater_static.py --city 320100            改“本地”组归属（默认南通 320600）
+  python3 updater_static.py --data-dir /usr/lib/jsyd-iptv  独立指定 cdn.txt 与非静态 logo/ 目录
+  python3 updater_static.py --schedule 03:30,15:30   自定义每日定时更新时间（填 off 关闭内置定时）
+  python3 updater_static.py --interval 12h           按固定间隔更新（如 6h、12h，优先于 --schedule）
+  python3 updater_static.py --epg-cache-days 2       EPG 内存 LRU 缓存天数（0=纯读盘，2=默认，8=全量）
+  python3 updater_static.py --extra                  把 245 台表里的 25 个轮播频道一起纳入（实测可播才保留）
+  python3 updater_static.py --multicast              额外写组播线路（默认关，需内网 IGMP）
+  python3 updater_static.py --split-epg              额外落盘 epg/<id>/<日期>.json（默认关）
+  python3 updater_static.py --test-cdn               只测 CDN 池并打印
 
-安全：先写 .build → 抽样真打自检 → 全过才原子替换；任何一步失败保留上一版。
-      产物里不含手机号 / MAC / STBID / 令牌字段。
+安全：先写 .build（带 .build.lock 互斥锁）→ 抽样真打自检 → 全过才原子替换；任何一步失败保留上一版。
+      产物里不含手机号 / MAC / STBID / 令牌字段；--static 产物额外校验不含动态路由残留。
 """
 
 import argparse
+from collections import OrderedDict
 import concurrent.futures
+import email.utils
 import gzip
 import hashlib
+import http.client
 import http.server
 import json
 import os
 import random
 import re
 import shutil
+import signal
 import socket
 import sys
 import threading
@@ -91,6 +103,10 @@ PRIVACY = [(r"1[3-9]\d{9}", "手机号"),
            (r"00411300\d{10}", "STBID"),
            (r"OTTUserToken|IASHttpSessionId|accountinfo|UserName=", "令牌字段")]
 
+PRIVACY_RE = [(re.compile(pat), nm) for pat, nm in PRIVACY]
+DYNAMIC_ROUTE_RE = re.compile(r"/(?:epg|diyp)\.php|/gitv_live/", re.I)
+EPG_PHP_RE = {k: re.compile(r"[?&]" + k + r"=([^&]*)") for k in ("ch", "date", "fmt")}
+
 LOGO_EXT = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
             ".gif": "image/gif", ".webp": "image/webp"}
 
@@ -99,18 +115,73 @@ def log(*a):
     print(time.strftime("[%H:%M:%S]"), *a, flush=True)
 
 
-# ---------- HTTP ----------
+# ---------- HTTP（每线程 Keep-Alive 连接复用） ----------
+
+_TLS = threading.local()
+
+
+def _http_get_keepalive(url, timeout):
+    u = urllib.parse.urlsplit(url)
+    if u.scheme != "http" or not u.hostname:
+        req = urllib.request.Request(url, headers=UA)
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read()
+    port = u.port or 80
+    key = (u.hostname, port)
+    path = u.path or "/"
+    if u.query:
+        path = path + "?" + u.query
+    pool = getattr(_TLS, "conns", None)
+    if pool is None:
+        pool = {}
+        _TLS.conns = pool
+    for attempt in range(2):
+        conn = pool.get(key)
+        if conn is None:
+            conn = http.client.HTTPConnection(u.hostname, port, timeout=timeout)
+            pool[key] = conn
+        else:
+            conn.timeout = timeout
+            if conn.sock is not None:
+                try:
+                    conn.sock.settimeout(timeout)
+                except OSError:
+                    pass
+        try:
+            conn.request("GET", path, headers={"User-Agent": UA["User-Agent"], "Connection": "keep-alive"})
+            resp = conn.getresponse()
+            body = resp.read()
+            if resp.status in (301, 302, 303, 307, 308):
+                loc = resp.getheader("Location")
+                if loc:
+                    req = urllib.request.Request(urllib.parse.urljoin(url, loc), headers=UA)
+                    with urllib.request.urlopen(req, timeout=timeout) as r:
+                        return r.read()
+            if resp.status >= 400:
+                raise urllib.error.HTTPError(url, resp.status, resp.reason, resp.headers, None)
+            if resp.will_close:
+                conn.close()
+                pool.pop(key, None)
+            return body
+        except (http.client.HTTPException, OSError):
+            try:
+                conn.close()
+            except Exception:             # noqa: BLE001
+                pass
+            pool.pop(key, None)
+            if attempt == 1:
+                raise
+
 
 def http_get(url, timeout=20, retries=1):
     last = None
-    for _ in range(retries + 1):
+    for i in range(retries + 1):
         try:
-            req = urllib.request.Request(url, headers=UA)
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                return r.read()
+            return _http_get_keepalive(url, timeout)
         except Exception as e:          # noqa: BLE001
             last = e
-            time.sleep(0.5)
+            if i < retries:
+                time.sleep(0.5)
     raise last
 
 
@@ -260,28 +331,41 @@ def collect(home_city=HOME_CITY, extra=False):
 
     gs = groups(ab)
     log("      官方分组 %d 个：%s" % (len(gs), "、".join(n for _g, n, _s in gs)))
-    member = {}
-    for gid, gname, _s in gs:
+
+    # 并发拉取各官方分组（按原分组顺序合并，保证确定性）
+    def fetch_group(item):
+        gid, gname, _s = item
         if gname in ("本地",):
-            continue                      # 本地台按地市归属，不按这个组
+            return gname, []
         try:
-            sub = channel_list(ab, gid)
+            return gname, channel_list(ab, gid)
         except Exception as e:             # noqa: BLE001
             log("      分组 %s(%s) 失败: %s" % (gname, gid, e))
-            continue
-        for c in sub:
-            member.setdefault(c["uuid"], []).append(gname)
+            return gname, []
+
+    member = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+        for gname, sub in ex.map(fetch_group, gs):
+            for c in sub:
+                member.setdefault(c["uuid"], []).append(gname)
 
     log("[2/6] 拉 13 市“本地”清单 ...")
-    city_lists = {}
-    for code, cname in CITIES:
+
+    def fetch_city(item):
+        code, cname = item
         for lvl in (0, 1):
             try:
-                city_lists[code] = channel_list(ability(code, lvl), ASSORT_LOCAL)
-                break
+                return code, channel_list(ability(code, lvl), ASSORT_LOCAL)
             except Exception as e:          # noqa: BLE001
                 if lvl == 1:
                     log("      %s(%s) 失败: %s" % (cname, code, e))
+        return code, None
+
+    city_lists = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+        for code, lst in ex.map(fetch_city, CITIES):
+            if lst is not None:
+                city_lists[code] = lst
     common = set.intersection(*[{c["uuid"] for c in v} for v in city_lists.values()]) if city_lists else set()
     log("      13 市共有（省级台）%d 台" % len(common))
 
@@ -443,8 +527,8 @@ def programs(chs):
 
 # ---------- 3. 台标 ----------
 
-def localize(chs):
-    os.makedirs(LOGO_DIR, exist_ok=True)
+def localize(chs, logo_dir=LOGO_DIR):
+    os.makedirs(logo_dir, exist_ok=True)
 
     def one(ch):
         u = ch.get("logo_remote") or ""
@@ -454,7 +538,7 @@ def localize(chs):
         if ext not in LOGO_EXT:
             ext = ".png"
         fn = hashlib.md5(u.encode("utf-8")).hexdigest()[:12] + ext
-        p = os.path.join(LOGO_DIR, fn)
+        p = os.path.join(logo_dir, fn)
         if not (os.path.exists(p) and os.path.getsize(p) > 300):
             try:
                 data = http_get(u, 12, 1)
@@ -473,14 +557,14 @@ def localize(chs):
         ok = sum(1 for r in ex.map(one, chs) if r)
     # 清掉不再引用的旧台标
     keep = {c.get("logo_file") for c in chs if c.get("logo_file")}
-    for fn in os.listdir(LOGO_DIR):
+    for fn in os.listdir(logo_dir):
         if fn in keep or fn.endswith(".tmp"):
             continue
         try:
-            os.remove(os.path.join(LOGO_DIR, fn))
+            os.remove(os.path.join(logo_dir, fn))
         except OSError:
             pass
-    log("[4/6] 台标本地化 %d/%d（目录 logo/）" % (ok, len(chs)))
+    log("[4/6] 台标本地化 %d/%d（目录 %s）" % (ok, len(chs), logo_dir))
     return ok
 
 
@@ -543,9 +627,12 @@ def put(path, text):
     os.replace(tmp, path)
 
 
-def build(out, cdn, chs, progs, stamp, base, home_city, multicast=False, city_counts=None, split_epg=False):
+def build(out, cdn, chs, progs, stamp, base, home_city, multicast=False, city_counts=None,
+          split_epg=False, static=False):
     os.makedirs(out, exist_ok=True)
     base = (base or "").rstrip("/")
+    # 仅显式 --split-epg 时落盘 2200+ 按台小文件（FongMi/TVBox 静态托管用 epg.xml，省约 20 MB）
+    emit_split_epg = bool(split_epg)
 
     def live(c):
         return "http://%s:6610/%s/live1/%s/%s/1.m3u8" % (cdn, c["cp"], c["code"], c["code"])
@@ -573,24 +660,28 @@ def build(out, cdn, chs, progs, stamp, base, home_city, multicast=False, city_co
     put(os.path.join(out, "fongmi.m3u"), "\n".join(lines) + "\n")
 
     # ---------- diyp.txt ----------
-    # 反编译 dex 拿到 DIYP 判定「支持回看」的唯一条件（Lc/e/d/h;->a(String)Z）：
-    #   地址里含 /PLTV/ 、/TVOD/ 、/gitv_live/ 、ysten-business(mobile) 、
-    #   itv.cmvideo.cn 、/live/program/live/ 任一就算支持，否则列表里连「回看」按钮都不出现。
-    # 命中后再由 Lc/e/c/k1;->a(J)V 按 /gitv_live/ 分支拼成：
-    #   <原地址>starttime=<起秒>&endtime=<止秒>&srchost=www.suma.com&isSuma=1
-    # 仅支持回看的台写成 /gitv_live/<频道id>.m3u8，直播照常 302 到 live1，
-    # 点回看时服务端收 starttime/endtime 再换算成江苏移动的 playseek 并 302；
-    # 无回看能力的台直连 live1，避免 DIYP 出现不可用的回看按钮。
+    # 动态服务模式：支持回看的台写成 /gitv_live/<频道id>.m3u8，由 Python 服务端 302 换算 playseek；
+    # 静态托管模式（--static）：uhttpd/Nginx 无动态中转，所有台直连 CDN live1，保证播放可用。
     def durl(c):
-        return ("%s/gitv_live/%s.m3u8" % (base, c["code"])) if (base and c["back"]) else live(c)
+        if static or not base or not c["back"]:
+            return live(c)
+        return "%s/gitv_live/%s.m3u8" % (base, c["code"])
 
-    d = ["# 江苏移动 IPTV｜DIYP 影音 TXT 源｜更新 %s｜%d 台" % (stamp, len(chs)),
-         "# DIYP 节目单：设置 → EPG 接口只填 %s/diyp.php（不要带任何参数，DIYP 会自己补 ch/date）" % base,
-         "# 回看：支持回看的台走 %s/gitv_live/ 中转识别，直播照常，点已播节目即可回看" % base,
-         "# 分组：本地·<城市> 即各市本地台；苏州（320500）平台侧不下发本地台，故无「本地·苏州」",
-         "# 若左侧少了某个分组（如超高清/央视），那不是源缺台，是 DIYP 自身把它们隐藏了：",
-         "#   显示设置里把该分组勾回来即可（对应 XLIVE.xml 里的 HIDE_<分组名> = true）",
-         "# 如要把自己所在市的组排在最前：python3 updater.py --city 320600（默认南通）"]
+    if static:
+        d = ["# 江苏移动 IPTV｜DIYP 影音 TXT 源（静态托管模式）｜更新 %s｜%d 台" % (stamp, len(chs)),
+             "# 静态模式：所有频道直连 CDN（无动态中转路由），节目单静态文件为 %s/epg.xml" % base,
+             "# 如需 DIYP 回看与动态 EPG，请使用 Python 服务模式（去掉 --static）",
+             "# 分组：本地·<城市> 即各市本地台；苏州（320500）平台侧不下发本地台，故无「本地·苏州」",
+             "# 若左侧少了某个分组（如超高清/央视），在 DIYP 显示设置里把该分组勾回来即可",
+             "# 如要把自己所在市的组排在最前：python3 updater_static.py --city 320600（默认南通）"]
+    else:
+        d = ["# 江苏移动 IPTV｜DIYP 影音 TXT 源｜更新 %s｜%d 台" % (stamp, len(chs)),
+             "# DIYP 节目单：设置 → EPG 接口只填 %s/diyp.php（不要带任何参数，DIYP 会自己补 ch/date）" % base,
+             "# 回看：支持回看的台走 %s/gitv_live/ 中转识别，直播照常，点已播节目即可回看" % base,
+             "# 分组：本地·<城市> 即各市本地台；苏州（320500）平台侧不下发本地台，故无「本地·苏州」",
+             "# 若左侧少了某个分组（如超高清/央视），那不是源缺台，是 DIYP 自身把它们隐藏了：",
+             "#   显示设置里把该分组勾回来即可（对应 XLIVE.xml 里的 HIDE_<分组名> = true）",
+             "# 如要把自己所在市的组排在最前：python3 updater_static.py --city 320600（默认南通）"]
     for g in dict.fromkeys([c["group"] for c in chs]):
         d.append("%s,#genre#" % g)
         for c in chs:
@@ -626,7 +717,7 @@ def build(out, cdn, chs, progs, stamp, base, home_city, multicast=False, city_co
         for uid, items in bych.items():
             data = data_of(items, cdn, by_uuid.get(uid))
             agg[uid] = data
-            if split_epg:
+            if emit_split_epg:
                 d1 = os.path.join(jdir, uid)
                 os.makedirs(d1, exist_ok=True)
                 put(os.path.join(d1, ds + ".json"),
@@ -634,74 +725,90 @@ def build(out, cdn, chs, progs, stamp, base, home_city, multicast=False, city_co
                 files += 1
         put(os.path.join(day_dir, ds + ".json"),
             json.dumps({"date": ds, "channels": agg}, ensure_ascii=False, separators=(",", ":")))
-    if split_epg:
+    if emit_split_epg:
         log("[节目单] %d 条 / %d 台 / %d 天 → epg/day %d 个 + 拆分 %d 个"
             % (kept, len(chs), len(bucket), len(bucket), files))
     else:
         log("[节目单] %d 条 / %d 台 / %d 天 → epg/day %d 个（内存索引服务按台接口）"
             % (kept, len(chs), len(bucket), len(bucket)))
 
-    # ---------- epg.xml ----------
-    xml = ['<?xml version="1.0" encoding="utf-8"?>',
-           '<!DOCTYPE tv SYSTEM "xmltv.dtd">',
-           '<tv generator-info-name="jsydtv-v7" generator-info-url="%s">' % base]
-    for c in chs:
-        xml.append('<channel id="%s"><display-name lang="zh">%s</display-name></channel>'
-                   % (escape(c["uuid"]), escape(c["name"])))
+    # ---------- 流式同时写出 epg.xml 与 epg.xml.gz（省内存） ----------
     xml_items = []
     for bych in bucket.values():
         for items in bych.values():
             xml_items.extend(items)
     xml_items.sort(key=lambda x: (x["uuid"], x["start"]))
-    for p in xml_items:
-        s0 = datetime.fromtimestamp(p["start"], TZ8)
-        e0 = datetime.fromtimestamp(p["end"], TZ8)
-        xml.append('<programme start="%s +0800" stop="%s +0800" channel="%s"><title lang="zh">%s</title></programme>'
-                   % (s0.strftime("%Y%m%d%H%M%S"), e0.strftime("%Y%m%d%H%M%S"), escape(p["uuid"]), escape(p["title"])))
     n = len(xml_items)
-    xml.append("</tv>")
-    xt = "\n".join(xml)
-    put(os.path.join(out, "epg.xml"), xt)
-    tmp = os.path.join(out, "epg.xml.gz.tmp")
-    with gzip.open(tmp, "wb", compresslevel=6) as f:
-        f.write(xt.encode("utf-8"))
-    os.replace(tmp, os.path.join(out, "epg.xml.gz"))
+
+    xml_tmp = os.path.join(out, "epg.xml.tmp")
+    gz_tmp = os.path.join(out, "epg.xml.gz.tmp")
+    with open(xml_tmp, "wb") as xf, gzip.open(gz_tmp, "wb", compresslevel=6) as gf:
+        def write_xml(s):
+            b = s.encode("utf-8")
+            xf.write(b)
+            gf.write(b)
+
+        write_xml('<?xml version="1.0" encoding="utf-8"?>\n'
+                  '<!DOCTYPE tv SYSTEM "xmltv.dtd">\n'
+                  '<tv generator-info-name="jsydtv-v8" generator-info-url="%s">\n' % escape(base))
+        for c in chs:
+            write_xml('<channel id="%s"><display-name lang="zh">%s</display-name></channel>\n'
+                      % (escape(c["uuid"]), escape(c["name"])))
+        for p in xml_items:
+            s0 = datetime.fromtimestamp(p["start"], TZ8)
+            e0 = datetime.fromtimestamp(p["end"], TZ8)
+            write_xml('<programme start="%s +0800" stop="%s +0800" channel="%s"><title lang="zh">%s</title></programme>\n'
+                      % (s0.strftime("%Y%m%d%H%M%S"), e0.strftime("%Y%m%d%H%M%S"), escape(p["uuid"]), escape(p["title"])))
+        write_xml("</tv>")
+    os.replace(xml_tmp, os.path.join(out, "epg.xml"))
+    os.replace(gz_tmp, os.path.join(out, "epg.xml.gz"))
     log("[节目单] epg.xml %d 条 / %.1fMB（gz %.1fMB）"
-        % (n, len(xt) / 1048576.0, os.path.getsize(os.path.join(out, "epg.xml.gz")) / 1048576.0))
+        % (n, os.path.getsize(os.path.join(out, "epg.xml")) / 1048576.0,
+           os.path.getsize(os.path.join(out, "epg.xml.gz")) / 1048576.0))
 
     # ---------- fongmi.json ----------
+    fongmi_epg = (base + "/epg.xml") if static else (base + "/epg.php?ch={name}&date={date}&fmt=fongmi")
     cfg = {
-        "notice": "江苏移动 IPTV｜%d 台｜%d 组｜回看 7 天｜节目单 %d 天" % (len(chs), len(dict.fromkeys(c["group"] for c in chs)), EPG_SPAN),
+        "notice": "江苏移动 IPTV｜%d 台｜%d 组｜回看 7 天｜节目单 %d 天%s"
+                  % (len(chs), len(dict.fromkeys(c["group"] for c in chs)), EPG_SPAN,
+                     "｜静态托管" if static else ""),
         "sites": [],
         "lives": [{"group": "江苏移动IPTV", "name": "江苏移动", "type": 0,
                    "url": base + "/fongmi.m3u", "playerType": 1,
                    "ua": UA["User-Agent"],
-                   "epg": base + "/epg.php?ch={name}&date={date}&fmt=fongmi"}],
-        "epg": [base + "/epg.php?ch={name}&date={date}&fmt=fongmi"],
+                   "epg": fongmi_epg}],
+        "epg": [fongmi_epg],
     }
     put(os.path.join(out, "fongmi.json"), json.dumps(cfg, ensure_ascii=False, indent=2))
 
     # ---------- tvbox.json ----------
+    tvbox_epg = (base + "/epg.xml") if static else (base + "/epg.php?ch={name}&date={date}")
     tb = {"sites": [], "lives": [{"name": "江苏移动IPTV", "type": 0, "url": base + "/fongmi.m3u",
                                   "playerType": 1, "ua": UA["User-Agent"],
-                                  "epg": base + "/epg.php?ch={name}&date={date}"}],
-          "epg": [base + "/epg.php?ch={name}&date={date}"]}
+                                  "epg": tvbox_epg}],
+          "epg": [tvbox_epg]}
     put(os.path.join(out, "tvbox.json"), json.dumps(tb, ensure_ascii=False, indent=2))
 
     # ---------- .meta.json ----------
+    urls = {"fongmi": base + "/fongmi.json", "m3u": base + "/fongmi.m3u",
+            "epg_xml": base + "/epg.xml", "epg_xml_gz": base + "/epg.xml.gz",
+            "epg_json": base + "/epg/{id}/{date}.json", "epg_day": base + "/epg/day/{date}.json",
+            "diyp": base + "/diyp.txt", "tvbox": base + "/tvbox.json"}
+    if not static:
+        urls["epg_php"] = base + "/epg.php?ch={name}&date={date}"
+        urls["diyp_php"] = base + "/diyp.php"
     meta = {
-        "edition": "v7", "updated": stamp, "cdn": "http://%s:6610" % cdn,
+        "edition": "v7-static", "mode": "static" if static else "server",
+        "updated": stamp, "cdn": "http://%s:6610" % cdn,
         "channels": len(chs),
         "groups": len(set(c["group"] for c in chs)),
         "with_catchup": sum(1 for c in chs if c["back"]),
         "with_logo": sum(1 for c in chs if c.get("logo_file")),
         "epg_days": EPG_SPAN, "epg_programs": kept,
         "epg_span": "%s ~ %s" % (keep_days[0], keep_days[-1]),
-        "epg_files": files if split_epg else len(bucket),
+        "epg_files": files if emit_split_epg else len(bucket),
         "city_counts": city_counts,
-        "urls": {"fongmi": base + "/fongmi.json", "m3u": base + "/fongmi.m3u",
-                 "epg_xml": base + "/epg.xml", "epg_json": base + "/epg/{id}/{date}.json",
-                 "diyp": base + "/diyp.txt", "tvbox": base + "/tvbox.json"},
+        "urls": urls,
     }
     put(os.path.join(out, ".meta.json"), json.dumps(meta, ensure_ascii=False, indent=2))
     return kept
@@ -735,7 +842,7 @@ def probe(url, timeout=8):
         return False
 
 
-def validate(out, chs, cdn):
+def validate(out, chs, cdn, logo_dir=LOGO_DIR, static=False, split_epg=False):
     rnd = random.Random(7)
     sample, seen = [], {}
     for c in chs:
@@ -761,11 +868,11 @@ def validate(out, chs, cdn):
     logo_ok = 0
     for c in logo_probe:
         try:
-            logo_ok += 1 if os.path.getsize(os.path.join(LOGO_DIR, c["logo_file"])) > 300 else 0
+            logo_ok += 1 if os.path.getsize(os.path.join(logo_dir, c["logo_file"])) > 300 else 0
         except OSError:
             pass
 
-    # 节目单（校验按天聚合 JSON）
+    # 节目单（校验按天聚合 JSON；--static 时同时抽检按台 JSON）
     day = datetime.now(TZ8).strftime("%Y-%m-%d")
     epg_ok = 0
     day_ch = {}
@@ -777,7 +884,16 @@ def validate(out, chs, cdn):
     except Exception:                     # noqa: BLE001
         day_ch = {}
     for c in (rnd.sample(chs, min(4, len(chs))) if chs else []):
-        if day_ch.get(c["uuid"]):
+        if split_epg:
+            p = os.path.join(out, "epg", c["uuid"], day + ".json")
+            try:
+                with open(p, encoding="utf-8") as f:
+                    j1 = json.loads(f.read())
+                if j1.get("date") == day and j1.get("epg_data") and day_ch.get(c["uuid"]):
+                    epg_ok += 1
+            except Exception:             # noqa: BLE001
+                pass
+        elif day_ch.get(c["uuid"]):
             epg_ok += 1
 
     xml_ok = 0
@@ -798,22 +914,34 @@ def validate(out, chs, cdn):
         if probe(u, 12):
             back_ok += 1
 
-    # 隐私
+    # 隐私 + --static 动态路由残留流式逐行扫描（避免整块读 8MB epg.xml 进内存）
     leaks = []
+    dyn_leaks = []
+    static_check_files = {"fongmi.m3u", "fongmi.json", "tvbox.json", "diyp.txt", ".meta.json"}
     for root, _d, fs in os.walk(out):
         for fn in fs:
             if not fn.lower().endswith((".m3u", ".json", ".xml", ".txt")):
                 continue
             p = os.path.join(root, fn)
+            check_dyn = static and fn in static_check_files
+            priv_hit = False
+            dyn_hit = False
             try:
                 with open(p, encoding="utf-8", errors="ignore") as f:
-                    t = f.read()
+                    for ln in f:
+                        if not priv_hit:
+                            for pat_re, nm in PRIVACY_RE:
+                                if pat_re.search(ln):
+                                    leaks.append("%s:%s" % (fn, nm))
+                                    priv_hit = True
+                                    break
+                        if check_dyn and not dyn_hit and DYNAMIC_ROUTE_RE.search(ln):
+                            dyn_leaks.append(fn)
+                            dyn_hit = True
+                        if priv_hit and (not check_dyn or dyn_hit):
+                            break
             except OSError:
                 continue
-            for pat, nm in PRIVACY:
-                if re.search(pat, t):
-                    leaks.append("%s:%s" % (fn, nm))
-                    break
 
     diyp_rows = 0
     try:
@@ -828,11 +956,14 @@ def validate(out, chs, cdn):
               "logo": "%d/%d" % (logo_ok, min(10, len(logos))), "epg": "%d/4" % epg_ok,
               "xml": "%d/1" % xml_ok, "back": "%d/%d" % (back_ok, len(pick)),
               "diyp": diyp_rows, "privacy": "clean" if not leaks else ";".join(leaks[:4])}
+    if static:
+        detail["static"] = "clean" if not dyn_leaks else "dyn:%s" % ",".join(dyn_leaks)
     ok = (live_ok >= max(3, int(len(sample) * 0.75)) and no_ok and xml_ok >= 1
-          and epg_ok >= 1 and diyp_rows >= 100 and not leaks)
-    log("[自检] 直播 %s｜台号 %s｜台标 %s｜节目单JSON %s｜XMLTV %s｜回看 %s｜DIYP %d 条｜隐私 %s"
+          and epg_ok >= 1 and diyp_rows >= 100 and not leaks and not dyn_leaks)
+    extra_log = ("｜静态 %s" % detail["static"]) if static else ""
+    log("[自检] 直播 %s｜台号 %s｜台标 %s｜节目单JSON %s｜XMLTV %s｜回看 %s｜DIYP %d 条｜隐私 %s%s"
         % (detail["live"], detail["no"], detail["logo"], detail["epg"], detail["xml"],
-           detail["back"], diyp_rows, detail["privacy"]))
+           detail["back"], diyp_rows, detail["privacy"], extra_log))
     return ok, detail
 
 
@@ -860,7 +991,7 @@ def publish(build_dir, out):
                             os.remove(os.path.join(dst_day, dfn))
                         except OSError:
                             pass
-            # 2. 若开启 --split-epg，同步按台子目录；否则清理历史遗留按台子目录
+            # 2. 若开启 --split-epg / --static，同步按台子目录；否则清理历史遗留按台子目录
             new_dirs = {"day"}
             for sub in os.listdir(src):
                 if sub == "day":
@@ -896,7 +1027,7 @@ def publish(build_dir, out):
         else:
             os.replace(src, dst)
     shutil.rmtree(build_dir, ignore_errors=True)
-    keep = {"fongmi.m3u", "fongmi.json", "tvbox.json", "diyp.txt", "epg.xml", "epg.xml.gz", ".meta.json"}
+    keep = {"fongmi.m3u", "fongmi.json", "tvbox.json", "diyp.txt", "epg.xml", "epg.xml.gz", ".meta.json", ".build.lock"}
     for fn in os.listdir(out):
         p = os.path.join(out, fn)
         if os.path.isfile(p) and fn not in keep:
@@ -904,6 +1035,54 @@ def publish(build_dir, out):
                 os.remove(p)
             except OSError:
                 pass
+
+
+def _is_lock_stale(lock_path):
+    try:
+        st = os.stat(lock_path)
+    except OSError:
+        return False
+    if (time.time() - st.st_mtime) > 1800:
+        return True
+    if sys.platform.startswith("linux"):
+        try:
+            with open(lock_path, encoding="utf-8") as f:
+                parts = f.read().split()
+            if parts and parts[0].isdigit() and not os.path.exists("/proc/%s" % parts[0]):
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def acquire_build_lock(out):
+    """获取 $out/.build.lock 互斥锁，返回释放函数；并发冲突时抛出 RuntimeError"""
+    os.makedirs(out, exist_ok=True)
+    lock_path = os.path.join(out, ".build.lock")
+    for _ in range(2):
+        try:
+            fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+            try:
+                os.write(fd, ("%d %d\n" % (os.getpid(), int(time.time()))).encode("ascii"))
+            finally:
+                os.close(fd)
+
+            def unlock():
+                try:
+                    os.remove(lock_path)
+                except OSError:
+                    pass
+
+            return unlock
+        except FileExistsError:
+            if _is_lock_stale(lock_path):
+                try:
+                    os.remove(lock_path)
+                except OSError:
+                    pass
+                continue
+            raise RuntimeError("已有构建任务正在运行，跳过本次更新")
+    raise RuntimeError("已有构建任务正在运行，跳过本次更新")
 
 
 def filter_extra_channels(chs, cdn):
@@ -931,52 +1110,59 @@ def filter_extra_channels(chs, cdn):
     return out
 
 
-def run_once(out, home_city=HOME_CITY, base="", extra=False, multicast=False, split_epg=False):
-    chs, city_counts = collect(home_city, extra)
-    if not chs:
-        raise RuntimeError("一个频道都没拿到，保留上一版")
-    localize(chs)
-    progs, fail = programs(chs)
-    if not progs:
-        raise RuntimeError("节目单一条都没拿到，保留上一版")
+def run_once(out, home_city=HOME_CITY, base="", extra=False, multicast=False, split_epg=False, static=False):
+    unlock = acquire_build_lock(out)
+    try:
+        chs, city_counts = collect(home_city, extra)
+        if not chs:
+            raise RuntimeError("一个频道都没拿到，保留上一版")
+        # --static 模式下将台标直接落盘到 <out>/logo/，确保 uhttpd / Nginx 可直接托管 <base>/logo/*
+        logo_dir = os.path.join(out, "logo") if static else LOGO_DIR
+        localize(chs, logo_dir=logo_dir)
+        progs, fail = programs(chs)
+        if not progs:
+            raise RuntimeError("节目单一条都没拿到，保留上一版")
 
-    # CDN 缓存不存在或超 24 小时时自动测速选最优节点
-    hosts = cached_cdn(CDN_TTL)
-    if not hosts:
-        samples = [c for c in chs if not c.get("is_extra")][:2] or chs[:1]
-        for s in samples:
-            try:
-                hosts = [h for h, _m in rank_cdn(s)]
-                break
-            except Exception as e:        # noqa: BLE001
-                log("      CDN 测速失败(%s)，尝试回退列表" % e)
+        # CDN 缓存不存在或超 24 小时时自动测速选最优节点
+        hosts = cached_cdn(CDN_TTL)
         if not hosts:
-            hosts = cached_cdn()
+            samples = [c for c in chs if not c.get("is_extra")][:2] or chs[:1]
+            for s in samples:
+                try:
+                    hosts = [h for h, _m in rank_cdn(s)]
+                    break
+                except Exception as e:        # noqa: BLE001
+                    log("      CDN 测速失败(%s)，尝试回退列表" % e)
+            if not hosts:
+                hosts = cached_cdn()
 
-    build_dir = os.path.join(out, ".build")
-    shutil.rmtree(build_dir, ignore_errors=True)
-    stamp = datetime.now(TZ8).strftime("%Y-%m-%d %H:%M:%S")
-
-    for h in hosts:
-        log("[6/6] 用 CDN %s 生成并自检 ..." % h)
-        cur_chs = filter_extra_channels(chs, h) if extra else chs
-        kept = build(build_dir, h, cur_chs, progs, stamp, base, home_city, multicast, city_counts, split_epg)
-        ok, detail = validate(build_dir, cur_chs, h)
-        if ok:
-            meta_p = os.path.join(build_dir, ".meta.json")
-            with open(meta_p, encoding="utf-8") as f:
-                meta = json.loads(f.read())
-            meta["check"] = detail
-            meta["status"] = "ok"
-            meta["city_counts"] = city_counts
-            meta["epg_failed_channels"] = fail
-            put(meta_p, json.dumps(meta, ensure_ascii=False, indent=2))
-            publish(build_dir, out)
-            log("[完成] 发布 %s｜%d 台｜%d 条节目｜CDN %s" % (out, len(cur_chs), kept, h))
-            return True, len(cur_chs), kept
-        log("      CDN %s 未过自检，换下一个" % h)
+        build_dir = os.path.join(out, ".build")
         shutil.rmtree(build_dir, ignore_errors=True)
-    raise RuntimeError("所有缓存 CDN 都未过自检，保留上一版")
+        stamp = datetime.now(TZ8).strftime("%Y-%m-%d %H:%M:%S")
+
+        for h in hosts:
+            log("[6/6] 用 CDN %s 生成并自检（%s）..." % (h, "静态模式" if static else "服务模式"))
+            cur_chs = filter_extra_channels(chs, h) if extra else chs
+            kept = build(build_dir, h, cur_chs, progs, stamp, base, home_city, multicast, city_counts,
+                         split_epg=split_epg, static=static)
+            ok, detail = validate(build_dir, cur_chs, h, logo_dir=logo_dir, static=static, split_epg=split_epg)
+            if ok:
+                meta_p = os.path.join(build_dir, ".meta.json")
+                with open(meta_p, encoding="utf-8") as f:
+                    meta = json.loads(f.read())
+                meta["check"] = detail
+                meta["status"] = "ok"
+                meta["city_counts"] = city_counts
+                meta["epg_failed_channels"] = fail
+                put(meta_p, json.dumps(meta, ensure_ascii=False, indent=2))
+                publish(build_dir, out)
+                log("[完成] 发布 %s｜%d 台｜%d 条节目｜CDN %s" % (out, len(cur_chs), kept, h))
+                return True, len(cur_chs), kept
+            log("      CDN %s 未过自检，换下一个" % h)
+            shutil.rmtree(build_dir, ignore_errors=True)
+        raise RuntimeError("所有缓存 CDN 都未过自检，保留上一版")
+    finally:
+        unlock()
 
 
 # ---------- 8. 服务 ----------
@@ -991,7 +1177,8 @@ TYPES = {".m3u8": "application/vnd.apple.mpegurl; charset=utf-8",
 _STATE_LOCK = threading.RLock()
 NAME2ID = {}
 LIVE_MAP = {}
-EPG_CACHE = {}               # date -> {uuid -> [program, ...]}
+EPG_LRU = OrderedDict()      # 低内存 LRU：date -> {uuid -> [program, ...]}
+EPG_CACHE_DAYS = 2           # 默认最多常驻 2 天，0=纯读盘，8=全量缓存
 
 
 def load_name2id(out):
@@ -1031,33 +1218,43 @@ def load_live_map(out):
     return len(new_map)
 
 
-def load_epg_cache(out):
-    """从 epg/day/*.json 加载 8 天聚合节目单到内存，避免按台查询频繁读盘"""
-    global EPG_CACHE
-    new_cache = {}
-    day_dir = os.path.join(out, "epg", "day")
-    if os.path.isdir(day_dir):
-        for fn in os.listdir(day_dir):
-            if not re.match(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}\.json$", fn):
-                continue
-            p = os.path.join(day_dir, fn)
-            try:
-                with open(p, encoding="utf-8") as f:
-                    j = json.loads(f.read())
-                chs = j.get("channels")
-                if isinstance(chs, dict):
-                    new_cache[fn[:-5]] = chs
-            except Exception:             # noqa: BLE001
-                continue
+def clear_epg_lru():
     with _STATE_LOCK:
-        EPG_CACHE = new_cache
-    return len(new_cache)
+        EPG_LRU.clear()
+
+
+def load_epg_day(out, day):
+    """按需从 epg/day/<day>.json 加载并维护低内存 LRU 缓存"""
+    if EPG_CACHE_DAYS > 0:
+        with _STATE_LOCK:
+            hit = EPG_LRU.get(day)
+            if hit is not None:
+                EPG_LRU.move_to_end(day)
+                return hit
+    p = os.path.join(out, "epg", "day", day + ".json")
+    if not os.path.isfile(p):
+        return None
+    try:
+        with open(p, encoding="utf-8") as f:
+            j = json.loads(f.read())
+        chs = j.get("channels")
+        if not isinstance(chs, dict):
+            return None
+    except Exception:             # noqa: BLE001
+        return None
+    if EPG_CACHE_DAYS > 0:
+        with _STATE_LOCK:
+            EPG_LRU[day] = chs
+            EPG_LRU.move_to_end(day)
+            while len(EPG_LRU) > EPG_CACHE_DAYS:
+                EPG_LRU.popitem(last=False)
+    return chs
 
 
 def reload_state(out):
     load_name2id(out)
     load_live_map(out)
-    load_epg_cache(out)
+    clear_epg_lru()
 
 
 def _parse_ts(val):
@@ -1105,6 +1302,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def _can_gzip_epg_xml(self):
         ae = (self.headers.get("Accept-Encoding") or "").lower()
         return "gzip" in ae and os.path.isfile(os.path.join(self.directory, "epg.xml.gz"))
+
+    def _resolve_logo(self, fn):
+        for d in (os.path.join(self.directory, "logo"), LOGO_DIR):
+            p = os.path.join(d, fn)
+            if os.path.isfile(p):
+                return p
+        return ""
 
     def catchup(self, name):
         """DIYP 的回看改写已逆向确认：
@@ -1201,17 +1405,31 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def logo(self, fn):
         if not re.match(r"^[0-9a-f]{12}\.(png|jpg|jpeg|gif|webp)$", fn):
             return self.send_error(404)
-        p = os.path.join(LOGO_DIR, fn)
-        if not os.path.isfile(p):
+        p = self._resolve_logo(fn)
+        if not p:
             return self.send_error(404)
+        st = os.stat(p)
+        lm = email.utils.formatdate(st.st_mtime, usegmt=True)
+        ims = self.headers.get("If-Modified-Since")
+        if ims:
+            try:
+                ims_dt = email.utils.parsedate_to_datetime(ims)
+                if ims_dt and int(st.st_mtime) <= int(ims_dt.timestamp()):
+                    self.send_response(304)
+                    self.send_header("Last-Modified", lm)
+                    self.send_header("Cache-Control", "public, max-age=604800")
+                    self.end_headers()
+                    return
+            except Exception:             # noqa: BLE001
+                pass
         with open(p, "rb") as f:
             self._send(f.read(), LOGO_EXT.get(os.path.splitext(fn)[1].lower(), "image/png"),
-                       "public, max-age=604800")
+                       "public, max-age=604800", extra_headers={"Last-Modified": lm})
 
     def _lookup_epg(self, uid, day):
-        epg_cache = EPG_CACHE
-        if day in epg_cache:
-            return epg_cache[day].get(uid) or []
+        chs = load_epg_day(self.directory, day)
+        if chs is not None:
+            return chs.get(uid) or []
         p = os.path.join(self.directory, "epg", uid, day + ".json")
         if os.path.isfile(p):
             try:
@@ -1232,16 +1450,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def epg_day(self, rel):
         if not re.match(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}\.json$", rel):
             return self.send_error(404)
-        day = rel[:-5]
-        epg_cache = EPG_CACHE
-        if day in epg_cache:
-            return self._send({"date": day, "channels": epg_cache[day]},
-                              "application/json; charset=utf-8")
         p = os.path.join(self.directory, "epg", "day", rel)
         if os.path.isfile(p):
             with open(p, "rb") as f:
                 return self._send(f.read(), "application/json; charset=utf-8")
-        return self._send({"date": day, "channels": {}}, "application/json; charset=utf-8")
+        return self._send({"date": rel[:-5], "channels": {}}, "application/json; charset=utf-8")
 
     def epg_php(self, array=False):
         raw = urllib.parse.urlparse(self.path).query
@@ -1251,7 +1464,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # 第二个 ? 后的参数会粘在上一个参数值里，所以既查 parse_qs，也扫原始串，取最后一个有效值
         def pick(k):
             cand = []
-            for v in (q.get(k) or []) + re.findall(r"[?&]" + k + r"=([^&]*)", raw):
+            rx = EPG_PHP_RE.get(k)
+            extra_vals = rx.findall(raw) if rx else []
+            for v in (q.get(k) or []) + extra_vals:
                 v = urllib.parse.unquote(v or "").strip()
                 if v and not v.startswith("{"):
                     cand.append(v)
@@ -1276,8 +1491,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         name = urllib.parse.unquote(self.path.split("?")[0]).lstrip("/")
         if name.startswith("logo/"):
             fn = name[5:]
-            p = os.path.join(LOGO_DIR, fn)
-            if not (re.match(r"^[0-9a-f]{12}\.(png|jpg|jpeg|gif|webp)$", fn) and os.path.isfile(p)):
+            p = self._resolve_logo(fn)
+            if not (re.match(r"^[0-9a-f]{12}\.(png|jpg|jpeg|gif|webp)$", fn) and p):
                 return self.send_error(404)
             self.send_response(200)
             self.send_header("Content-Type", LOGO_EXT.get(os.path.splitext(fn)[1].lower(), "image/png"))
@@ -1324,9 +1539,70 @@ def lan_ip():
     return "127.0.0.1"
 
 
-def serve(out, port, base):
+def parse_interval(spec):
+    """解析固定间隔（如 6h、12h、30m、3600s）；空或 0 返回 0"""
+    s = str(spec or "").strip().lower()
+    if not s or s == "0":
+        return 0
+    m = re.match(r"^(\d+)(s|m|h|d)?$", s)
+    if not m:
+        raise ValueError("无效间隔 %r（示例：6h、12h、30m）" % spec)
+    val = int(m.group(1))
+    unit = m.group(2) or "s"
+    return val * {"s": 1, "m": 60, "h": 3600, "d": 86400}[unit]
+
+
+def parse_schedule_slots(spec):
+    """解析每日定时点（如 03:30、03:30,15:30，填 off 关闭内置定时）"""
+    s = str(spec or "").strip()
+    if s.lower() in ("off", "none", "false", "0"):
+        return [], True
+    if not s:
+        return [RUN_AT], False
+    slots, seen = [], set()
+    for p in s.split(","):
+        p = p.strip()
+        if not p:
+            continue
+        hm = p.split(":")
+        if len(hm) != 2 or not (hm[0].strip().isdigit() and hm[1].strip().isdigit()):
+            raise ValueError("无效时间格式 %r（示例：03:30 或 03:30,15:30）" % p)
+        h, mn = int(hm[0].strip()), int(hm[1].strip())
+        if not (0 <= h <= 23 and 0 <= mn <= 59):
+            raise ValueError("无效时间 %r（小时 0-23，分钟 0-59）" % p)
+        if (h, mn) not in seen:
+            seen.add((h, mn))
+            slots.append((h, mn))
+    if not slots:
+        raise ValueError("定时参数为空")
+    slots.sort()
+    return slots, False
+
+
+def _next_run_after(t, slots):
+    for h, mn in slots:
+        cand = t.replace(hour=h, minute=mn, second=0, microsecond=0)
+        if cand > t:
+            return cand
+    h, mn = slots[0]
+    return t.replace(hour=h, minute=mn, second=0, microsecond=0) + timedelta(days=1)
+
+
+def _install_sighup(out):
+    if hasattr(signal, "SIGHUP"):
+        def _on_hup(_sig, _frame):
+            log("[重载] 收到 SIGHUP，刷新频道映射与 EPG 缓存")
+            reload_state(out)
+        try:
+            signal.signal(signal.SIGHUP, _on_hup)
+        except Exception:                 # noqa: BLE001
+            pass
+
+
+def serve(out, port, base, static=False):
     os.makedirs(out, exist_ok=True)
     reload_state(out)
+    _install_sighup(out)
     try:
         srv = Server(("0.0.0.0", port), lambda *a, **kw: Handler(*a, directory=out, **kw))
     except OSError as e:
@@ -1341,23 +1617,45 @@ def serve(out, port, base):
     print("   节目单（按天 JSON）    %s/epg/<频道id>/<日期>.json" % base)
     print("   TVBox / 影视仓         %s/tvbox.json" % base)
     print("   DIYP 影音              %s/diyp.txt" % base)
-    print("   DIYP 节目单            %s/diyp.php" % base)
-    print("   DIYP 回看中转          %s/gitv_live/<频道id>.m3u8" % base)
+    if not static:
+        print("   DIYP 节目单            %s/diyp.php" % base)
+        print("   DIYP 回看中转          %s/gitv_live/<频道id>.m3u8" % base)
     print("   状态                   %s/status" % base)
     print("")
     srv.serve_forever()
 
 
-def scheduler(out, base, home_city, extra, multicast, split_epg=False):
-    def next_run_after(t):
-        cand = t.replace(hour=RUN_AT[0], minute=RUN_AT[1], second=0, microsecond=0)
-        if cand <= t:
-            cand += timedelta(days=1)
-        return cand
+def scheduler(out, base, home_city, extra, multicast, split_epg=False, static=False,
+              schedule_spec="03:30", interval_sec=0):
+    if interval_sec > 0:
+        next_t = datetime.now(TZ8) + timedelta(seconds=interval_sec)
+        log("[定时] 按固定间隔每 %ds 更新一次（下次 %s）" % (interval_sec, next_t.strftime("%m-%d %H:%M")))
+        tick = min(30, interval_sec)
+        while True:
+            now = datetime.now(TZ8)
+            if now >= next_t:
+                log("=== 定时更新（每 %ds） ===" % interval_sec)
+                try:
+                    run_once(out, home_city, base, extra, multicast, split_epg=split_epg, static=static)
+                    reload_state(out)
+                except Exception as e:        # noqa: BLE001
+                    log("!! 更新失败：%s（旧版继续服务）" % e)
+                next_t = datetime.now(TZ8) + timedelta(seconds=interval_sec)
+                log("[定时] 下次更新 %s" % next_t.strftime("%m-%d %H:%M"))
+            time.sleep(tick)
 
-    next_t = next_run_after(datetime.now(TZ8))
-    log("[定时] 每天 %02d:%02d 更新，休眠错过自动补跑（下次 %s）"
-        % (RUN_AT[0], RUN_AT[1], next_t.strftime("%m-%d %H:%M")))
+    try:
+        slots, disabled = parse_schedule_slots(schedule_spec)
+    except ValueError as e:
+        log("!! 定时参数解析失败(%s)，回退默认 03:30" % e)
+        slots, disabled = [RUN_AT], False
+    if disabled:
+        log("[定时] 已关闭内置定时更新（--schedule off）")
+        return
+
+    next_t = _next_run_after(datetime.now(TZ8), slots)
+    log("[定时] 每天 %s 更新，休眠错过自动补跑（下次 %s）"
+        % (" / ".join("%02d:%02d" % x for x in slots), next_t.strftime("%m-%d %H:%M")))
 
     while True:
         now = datetime.now(TZ8)
@@ -1365,18 +1663,21 @@ def scheduler(out, base, home_city, extra, multicast, split_epg=False):
             tag = "定时补跑" if (now - next_t) > timedelta(minutes=15) else "定时更新"
             log("=== %s ===" % tag)
             try:
-                run_once(out, home_city, base, extra, multicast, split_epg)
+                run_once(out, home_city, base, extra, multicast, split_epg=split_epg, static=static)
                 reload_state(out)
             except Exception as e:        # noqa: BLE001
                 log("!! 更新失败：%s（旧版继续服务）" % e)
-            next_t = next_run_after(datetime.now(TZ8))
+            next_t = _next_run_after(datetime.now(TZ8), slots)
             log("[定时] 下次更新 %s" % next_t.strftime("%m-%d %H:%M"))
-        time.sleep(180)
+        time.sleep(60)
 
 
 def main():
+    global LOGO_DIR, CDN_MARK, EPG_CACHE_DAYS
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.join(HERE, "www"))
+    ap.add_argument("--data-dir", default="",
+                    help="数据目录（存放 cdn.txt 与非静态模式 logo/，默认脚本所在目录）")
     ap.add_argument("--port", type=int, default=12123)
     ap.add_argument("--city", default=HOME_CITY)
     ap.add_argument("--base-url", default="")
@@ -1384,9 +1685,33 @@ def main():
     ap.add_argument("--serve-only", action="store_true")
     ap.add_argument("--extra", action="store_true")
     ap.add_argument("--multicast", action="store_true")
-    ap.add_argument("--split-epg", action="store_true")
+    ap.add_argument("--split-epg", action="store_true",
+                    help="额外落盘 epg/<id>/<日期>.json（默认关）")
+    ap.add_argument("--static", action="store_true",
+                    help="静态托管模式（适配 uhttpd/Nginx）：替换动态路由并落盘台标（按台 EPG 需另开 --split-epg）")
+    ap.add_argument("--schedule", default="03:30",
+                    help="每日定时更新时间（如 04:00、03:30,15:30，填 off 关闭内置定时）")
+    ap.add_argument("--interval", default="",
+                    help="按固定间隔更新（如 6h、12h；设置后优先于 --schedule）")
+    ap.add_argument("--epg-cache-days", type=int, default=2,
+                    help="服务端 EPG 内存 LRU 缓存天数（0=纯读盘，2=低内存默认，8=全量缓存）")
     ap.add_argument("--test-cdn", action="store_true")
     a = ap.parse_args()
+
+    try:
+        interval_sec = parse_interval(a.interval)
+        if interval_sec == 0:
+            parse_schedule_slots(a.schedule)
+    except ValueError as e:
+        log("!! 参数错误：%s" % e)
+        sys.exit(2)
+
+    EPG_CACHE_DAYS = max(0, int(a.epg_cache_days))
+    if a.data_dir.strip():
+        base_data = os.path.abspath(a.data_dir.strip())
+        os.makedirs(base_data, exist_ok=True)
+        LOGO_DIR = os.path.join(base_data, "logo")
+        CDN_MARK = os.path.join(base_data, "cdn.txt")
 
     out = os.path.abspath(a.out)
     os.makedirs(out, exist_ok=True)
@@ -1400,18 +1725,21 @@ def main():
     if not base:
         ip = lan_ip()
         base = "http://%s" % ip if a.port == 80 else "http://%s:%d" % (ip, a.port)
+        if a.static:
+            log("[提示] --static 未指定 --base-url，当前使用 %s（uhttpd 托管建议传 --base-url http://<IP>/iptv）" % base)
 
     if a.once:
-        run_once(out, a.city, base, a.extra, a.multicast, a.split_epg)
+        run_once(out, a.city, base, a.extra, a.multicast, split_epg=a.split_epg, static=a.static)
         return
 
     if a.serve_only:
-        serve(out, a.port, base)
+        serve(out, a.port, base, static=a.static)
         return
 
     # 先绑端口（早暴露冲突），先加载旧版映射实现重启无缝衔接，再后台更新
     os.makedirs(out, exist_ok=True)
     reload_state(out)
+    _install_sighup(out)
     try:
         srv = Server(("0.0.0.0", a.port), lambda *x, **kw: Handler(*x, directory=out, **kw))
     except OSError as e:
@@ -1421,12 +1749,15 @@ def main():
 
     def boot():
         try:
-            run_once(out, a.city, base, a.extra, a.multicast, a.split_epg)
+            run_once(out, a.city, base, a.extra, a.multicast, split_epg=a.split_epg, static=a.static)
         except Exception as e:            # noqa: BLE001
             log("!! 首次生成失败：%s" % e)
         reload_state(out)
-        threading.Thread(target=scheduler, args=(out, base, a.city, a.extra, a.multicast, a.split_epg),
-                         daemon=True).start()
+        threading.Thread(
+            target=scheduler,
+            args=(out, base, a.city, a.extra, a.multicast, a.split_epg, a.static, a.schedule, interval_sec),
+            daemon=True,
+        ).start()
 
     threading.Thread(target=boot, daemon=True).start()
     print("")
@@ -1435,8 +1766,9 @@ def main():
     print("   节目单（XMLTV 8 天）   %s/epg.xml" % base)
     print("   TVBox / 影视仓         %s/tvbox.json" % base)
     print("   DIYP 影音              %s/diyp.txt" % base)
-    print("   DIYP 节目单            %s/diyp.php" % base)
-    print("   DIYP 回看中转          %s/gitv_live/<频道id>.m3u8" % base)
+    if not a.static:
+        print("   DIYP 节目单            %s/diyp.php" % base)
+        print("   DIYP 回看中转          %s/gitv_live/<频道id>.m3u8" % base)
     print("   状态 / 进度            %s/status ＋ tail -f update.log" % base)
     print("")
     srv.serve_forever()
