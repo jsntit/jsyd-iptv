@@ -198,11 +198,13 @@ func main() {
 	flag.BoolVar(&cfg.Extra, "extra", false, "纳入 25 个额外轮播频道（实测可播才保留）")
 	flag.BoolVar(&cfg.Multicast, "multicast", false, "额外写入组播线路")
 	flag.BoolVar(&cfg.SplitEPG, "split-epg", false, "额外落盘 epg/<id>/<日期>.json")
-	flag.BoolVar(&cfg.Static, "static", false, "静态托管模式（适配 uhttpd/Nginx）：替换动态路由并落盘台标与按台 EPG")
+	flag.BoolVar(&cfg.Static, "static", false, "静态托管模式（适配 uhttpd/Nginx）：替换动态路由并落盘台标（按台 EPG 需另开 --split-epg）")
 	flag.BoolVar(&cfg.TestCDN, "test-cdn", false, "仅测速 CDN 池并打印")
 	flag.IntVar(&cfg.EPGCacheDays, "epg-cache-days", 2, "服务端 EPG 内存 LRU 缓存天数（0=纯读盘，2=低内存默认，8=全量缓存）")
 	flag.StringVar(&cfg.Schedule, "schedule", "03:30", "每日定时更新时间（如 04:00、03:30,15:30，填 off 关闭内置定时）")
 	flag.DurationVar(&cfg.Interval, "interval", 0, "按固定间隔更新（如 6h、12h；设置后优先于 --schedule）")
+	var dataDir string
+	flag.StringVar(&dataDir, "data-dir", "", "数据目录（存放 cdn.txt 与非静态模式的 logo/，默认可执行文件所在目录）")
 	flag.Parse()
 
 	if cfg.Interval == 0 {
@@ -216,8 +218,17 @@ func main() {
 	if err == nil {
 		cfg.Out = absOut
 	}
-	cfg.LogoDir = filepath.Join(here, "logo")
-	cfg.CDNMark = filepath.Join(here, "cdn.txt")
+	baseData := here
+	if strings.TrimSpace(dataDir) != "" {
+		if absData, derr := filepath.Abs(strings.TrimSpace(dataDir)); derr == nil {
+			baseData = absData
+		} else {
+			baseData = strings.TrimSpace(dataDir)
+		}
+		_ = os.MkdirAll(baseData, 0o755)
+	}
+	cfg.LogoDir = filepath.Join(baseData, "logo")
+	cfg.CDNMark = filepath.Join(baseData, "cdn.txt")
 
 	if err := os.MkdirAll(cfg.Out, 0o755); err != nil {
 		logf("!! 创建输出目录失败：%v", err)
@@ -279,6 +290,11 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	watchReloadSignal(ctx, func() {
+		logf("[重载] 收到 SIGHUP，刷新频道映射与 EPG 缓存")
+		state.Reload()
+	})
 
 	if !cfg.ServeOnly {
 		go func() {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/md5"
 	"encoding/hex"
 	"encoding/json"
@@ -32,28 +33,30 @@ var sharedTransport = &http.Transport{
 	IdleConnTimeout:     60 * time.Second,
 }
 
+var sharedHTTPClient = &http.Client{
+	Transport: sharedTransport,
+}
+
 var noRedirectClient = &http.Client{
 	Transport: sharedTransport,
-	Timeout:   6 * time.Second,
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		return http.ErrUseLastResponse
 	},
 }
 
 func httpGet(rawURL string, timeout time.Duration, retries int) ([]byte, error) {
-	client := &http.Client{
-		Transport: sharedTransport,
-		Timeout:   timeout,
-	}
 	var lastErr error
 	for i := 0; i <= retries; i++ {
-		req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 		if err != nil {
+			cancel()
 			return nil, err
 		}
 		req.Header.Set("User-Agent", userAgent)
-		resp, err := client.Do(req)
+		resp, err := sharedHTTPClient.Do(req)
 		if err != nil {
+			cancel()
 			lastErr = err
 			if i < retries {
 				time.Sleep(500 * time.Millisecond)
@@ -62,6 +65,7 @@ func httpGet(rawURL string, timeout time.Duration, retries int) ([]byte, error) 
 		}
 		body, rerr := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
+		cancel()
 		if rerr != nil {
 			lastErr = rerr
 			if i < retries {
@@ -110,14 +114,11 @@ func followOnceImpl(rawURL string, timeout time.Duration, cacheKey string, ttl t
 	targetCacheMu.Unlock()
 
 	final := rawURL
-	client := &http.Client{
-		Transport:     sharedTransport,
-		Timeout:       timeout,
-		CheckRedirect: noRedirectClient.CheckRedirect,
-	}
-	if req, err := http.NewRequest(http.MethodGet, rawURL, nil); err == nil {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	if req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil); err == nil {
 		req.Header.Set("User-Agent", userAgent)
-		if resp, err := client.Do(req); err == nil {
+		if resp, err := noRedirectClient.Do(req); err == nil {
 			if resp.StatusCode == 301 || resp.StatusCode == 302 || resp.StatusCode == 303 ||
 				resp.StatusCode == 307 || resp.StatusCode == 308 {
 				if loc := resp.Header.Get("Location"); loc != "" {
@@ -401,34 +402,66 @@ func collect(homeCity string, extra bool) ([]Channel, map[string]int, error) {
 	}
 	logf("      官方分组 %d 个：%s", len(gs), strings.Join(gnames, "、"))
 
+	// 并发拉取各官方分组（按原分组顺序合并，保证结果确定性）
+	groupResults := make([][]Channel, len(gs))
+	{
+		var wg sync.WaitGroup
+		sem := make(chan struct{}, 6)
+		for idx, g := range gs {
+			if g.Name == "本地" {
+				continue
+			}
+			wg.Add(1)
+			sem <- struct{}{}
+			go func(i int, gd groupDef) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				sub, err := channelList(ab, gd.ID)
+				if err != nil {
+					logf("      分组 %s(%s) 失败: %v", gd.Name, gd.ID, err)
+					return
+				}
+				groupResults[i] = sub
+			}(idx, g)
+		}
+		wg.Wait()
+	}
 	member := make(map[string][]string)
-	for _, g := range gs {
-		if g.Name == "本地" {
-			continue
-		}
-		sub, err := channelList(ab, g.ID)
-		if err != nil {
-			logf("      分组 %s(%s) 失败: %v", g.Name, g.ID, err)
-			continue
-		}
-		for _, c := range sub {
+	for idx, g := range gs {
+		for _, c := range groupResults[idx] {
 			member[c.UUID] = append(member[c.UUID], g.Name)
 		}
 	}
 
 	logf("[2/6] 拉 13 市“本地”清单 ...")
 	cityLists := make(map[string][]Channel, len(cities))
-	for _, ct := range cities {
-		for lvl := 0; lvl <= 1; lvl++ {
-			lst, err := channelList(ability(ct.Code, lvl), assortLocal)
-			if err == nil {
-				cityLists[ct.Code] = lst
-				break
-			}
-			if lvl == 1 {
-				logf("      %s(%s) 失败: %v", ct.Name, ct.Code, err)
-			}
+	{
+		var (
+			mu  sync.Mutex
+			wg  sync.WaitGroup
+			sem = make(chan struct{}, 6)
+		)
+		for _, ct := range cities {
+			wg.Add(1)
+			sem <- struct{}{}
+			go func(c cityDef) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				for lvl := 0; lvl <= 1; lvl++ {
+					lst, err := channelList(ability(c.Code, lvl), assortLocal)
+					if err == nil {
+						mu.Lock()
+						cityLists[c.Code] = lst
+						mu.Unlock()
+						return
+					}
+					if lvl == 1 {
+						logf("      %s(%s) 失败: %v", c.Name, c.Code, err)
+					}
+				}
+			}(ct)
 		}
+		wg.Wait()
 	}
 
 	// 计算 13 市共有（省级台）

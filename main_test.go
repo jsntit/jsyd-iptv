@@ -57,6 +57,36 @@ func TestScheduleParsing(t *testing.T) {
 	}
 }
 
+func TestBuildLock(t *testing.T) {
+	dir := t.TempDir()
+	unlock, err := acquireBuildLock(dir)
+	if err != nil {
+		t.Fatalf("first acquireBuildLock failed: %v", err)
+	}
+	if _, err := acquireBuildLock(dir); err == nil {
+		t.Fatalf("expected second concurrent acquireBuildLock to fail")
+	}
+	unlock()
+	unlock2, err := acquireBuildLock(dir)
+	if err != nil {
+		t.Fatalf("re-acquire after unlock failed: %v", err)
+	}
+	unlock2()
+
+	// 验证超期残留锁可自动清理
+	lockPath := filepath.Join(dir, ".build.lock")
+	if err := os.WriteFile(lockPath, []byte("999999 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := time.Now().Add(-2 * time.Hour)
+	_ = os.Chtimes(lockPath, oldTime, oldTime)
+	unlock3, err := acquireBuildLock(dir)
+	if err != nil {
+		t.Fatalf("expected stale lock to be reclaimed: %v", err)
+	}
+	unlock3()
+}
+
 func TestBuildValidatePublishAndHTTP(t *testing.T) {
 	tmp := t.TempDir()
 	now := time.Now().In(tz8)
@@ -108,18 +138,31 @@ func TestBuildValidatePublishAndHTTP(t *testing.T) {
 	probeURLFunc = func(rawURL string, timeout time.Duration) bool { return true }
 	defer func() { probeURLFunc = origProbe }()
 
-	ok, detail := validateBuild(buildStatic, chs, "223.110.247.216", logoStatic, true)
+	ok, detail := validateBuild(buildStatic, chs, "223.110.247.216", logoStatic, true, false)
 	if !ok || detail["static"] != "clean" {
 		t.Fatalf("validateBuild static failed: ok=%v detail=%v", ok, detail)
 	}
 
-	// 验证 --static 下无动态路由且自动拆分按台 JSON
-	if _, err := os.Stat(filepath.Join(buildStatic, "epg", chs[0].UUID, today+".json")); err != nil {
-		t.Fatalf("expected split epg json in static mode: %v", err)
+	// 验证 --static 默认不强行写按台拆分 JSON（省闪存），显式 splitEPG=true 才落盘
+	if _, err := os.Stat(filepath.Join(buildStatic, "epg", chs[0].UUID, today+".json")); !os.IsNotExist(err) {
+		t.Fatalf("static mode without splitEPG should not write per-channel epg json")
 	}
 	diypB, _ := os.ReadFile(filepath.Join(buildStatic, "diyp.txt"))
 	if strings.Contains(string(diypB), "/gitv_live/") || strings.Contains(string(diypB), "/diyp.php") {
 		t.Fatalf("static diyp.txt leaked dynamic route")
+	}
+
+	// 验证 --static + --split-epg 正常产出按台 JSON
+	buildSplit := filepath.Join(tmp, "build_split")
+	if _, err := buildOutputs(buildSplit, "223.110.247.216", chs, progs, "2026-12-07 16:50:00",
+		baseStatic, defaultCity, false, map[string]int{"南通": 1}, true, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(buildSplit, "epg", chs[0].UUID, today+".json")); err != nil {
+		t.Fatalf("expected split epg json when splitEPG=true: %v", err)
+	}
+	if ok2, d2 := validateBuild(buildSplit, chs, "223.110.247.216", logoStatic, true, true); !ok2 {
+		t.Fatalf("validateBuild split failed: %v", d2)
 	}
 
 	// 写入旧垃圾文件，验证 publishBuild 原子替换并保留 logo/
@@ -236,10 +279,17 @@ func TestBuildValidatePublishAndHTTP(t *testing.T) {
 	}
 	_ = resp.Body.Close()
 
-	// /logo/ 回退读取
+	// /logo/ 回退读取（且通过 ServeFile 自动带 Last-Modified）
 	resp, err = http.Get(ts.URL + "/logo/aabbccddeeff.png")
+	if err != nil || resp.StatusCode != http.StatusOK || resp.Header.Get("Last-Modified") == "" {
+		t.Fatalf("logo request failed: err=%v status=%v lm=%q", err, resp, resp.Header.Get("Last-Modified"))
+	}
+	_ = resp.Body.Close()
+
+	// /epg/day/<today>.json 直接由磁盘流式返回
+	resp, err = http.Get(ts.URL + "/epg/day/" + today + ".json")
 	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("logo request failed: err=%v status=%v", err, resp)
+		t.Fatalf("epg/day request failed: err=%v status=%v", err, resp)
 	}
 	_ = resp.Body.Close()
 }

@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -193,7 +192,7 @@ func (s *ServerState) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodGet {
 		if strings.HasPrefix(name, "epg/day/") {
-			s.handleEPGDay(w, name[8:])
+			s.handleEPGDay(w, r, name[8:])
 			return
 		}
 		if strings.HasPrefix(name, "epg/") {
@@ -213,12 +212,14 @@ func (s *ServerState) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if name == "status" {
 			p := filepath.Join(s.outDir, ".meta.json")
-			b, err := os.ReadFile(p)
-			if err != nil {
+			if st, err := os.Stat(p); err != nil || st.IsDir() {
 				http.NotFound(w, r)
 				return
 			}
-			sendBytes(w, b, "application/json; charset=utf-8", "no-store, max-age=0", nil)
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store, max-age=0")
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+			http.ServeFile(w, r, p)
 			return
 		}
 	}
@@ -226,21 +227,13 @@ func (s *ServerState) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if name == "epg.xml" && strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "gzip") {
 		gzp := filepath.Join(s.outDir, "epg.xml.gz")
 		if st, err := os.Stat(gzp); err == nil && !st.IsDir() {
-			if r.Method == http.MethodHead {
-				w.Header().Set("Content-Type", "application/xml; charset=utf-8")
-				w.Header().Set("Content-Encoding", "gzip")
-				w.Header().Set("Vary", "Accept-Encoding")
-				w.Header().Set("Content-Length", fmt.Sprintf("%d", st.Size()))
-				w.WriteHeader(http.StatusOK)
-				return
-			}
-			if b, err := os.ReadFile(gzp); err == nil {
-				sendBytes(w, b, "application/xml; charset=utf-8", "no-store, max-age=0", map[string]string{
-					"Content-Encoding": "gzip",
-					"Vary":             "Accept-Encoding",
-				})
-				return
-			}
+			w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Header().Set("Vary", "Accept-Encoding")
+			w.Header().Set("Cache-Control", "no-store, max-age=0")
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+			http.ServeFile(w, r, gzp)
+			return
 		}
 	}
 
@@ -298,22 +291,10 @@ func (s *ServerState) handleLogo(w http.ResponseWriter, r *http.Request, fn stri
 	if ct == "" {
 		ct = "image/png"
 	}
-	if r.Method == http.MethodHead {
-		if st, err := os.Stat(p); err == nil {
-			w.Header().Set("Content-Type", ct)
-			w.Header().Set("Content-Length", fmt.Sprintf("%d", st.Size()))
-			w.WriteHeader(http.StatusOK)
-			return
-		}
-		http.NotFound(w, r)
-		return
-	}
-	b, err := os.ReadFile(p)
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	sendBytes(w, b, ct, "public, max-age=604800", nil)
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Cache-Control", "public, max-age=604800")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	http.ServeFile(w, r, p)
 }
 
 func (s *ServerState) handleEPGOne(w http.ResponseWriter, rel string) {
@@ -327,16 +308,20 @@ func (s *ServerState) handleEPGOne(w http.ResponseWriter, rel string) {
 	sendJSON(w, map[string]any{"date": day, "epg_data": s.lookupEPG(uid, day)})
 }
 
-func (s *ServerState) handleEPGDay(w http.ResponseWriter, rel string) {
+func (s *ServerState) handleEPGDay(w http.ResponseWriter, r *http.Request, rel string) {
 	if !epgDayRelRe.MatchString(rel) {
 		http.Error(w, "Not Found", http.StatusNotFound)
 		return
 	}
-	day := strings.TrimSuffix(rel, ".json")
-	if chs := s.loadEPGDay(day); chs != nil {
-		sendJSON(w, map[string]any{"date": day, "channels": chs})
+	p := filepath.Join(s.outDir, "epg", "day", rel)
+	if st, err := os.Stat(p); err == nil && !st.IsDir() {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store, max-age=0")
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		http.ServeFile(w, r, p)
 		return
 	}
+	day := strings.TrimSuffix(rel, ".json")
 	sendJSON(w, map[string]any{"date": day, "channels": map[string]any{}})
 }
 
@@ -355,16 +340,17 @@ func (s *ServerState) handleEPGPHP(w http.ResponseWriter, r *http.Request) {
 				cand = append(cand, v)
 			}
 		}
-		re := regexp.MustCompile(`[?&]` + regexp.QuoteMeta(k) + `=([^&]*)`)
-		for _, m := range re.FindAllStringSubmatch(raw, -1) {
-			if len(m) == 2 {
-				v := m[1]
-				if uv, err := url.QueryUnescape(v); err == nil {
-					v = uv
-				}
-				v = strings.TrimSpace(v)
-				if v != "" && !strings.HasPrefix(v, "{") {
-					cand = append(cand, v)
+		if re := epgPHPParamRe[k]; re != nil {
+			for _, m := range re.FindAllStringSubmatch(raw, -1) {
+				if len(m) == 2 {
+					v := m[1]
+					if uv, err := url.QueryUnescape(v); err == nil {
+						v = uv
+					}
+					v = strings.TrimSpace(v)
+					if v != "" && !strings.HasPrefix(v, "{") {
+						cand = append(cand, v)
+					}
 				}
 			}
 		}
