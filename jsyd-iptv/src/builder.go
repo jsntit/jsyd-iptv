@@ -11,7 +11,9 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -722,7 +724,7 @@ func publishBuild(buildDir, out string) error {
 
 	if outEnts, err := os.ReadDir(out); err == nil {
 		for _, oe := range outEnts {
-			if !oe.IsDir() && !allowStaticFiles[oe.Name()] {
+			if !oe.IsDir() && oe.Name() != ".build.lock" && !allowStaticFiles[oe.Name()] {
 				_ = os.Remove(filepath.Join(out, oe.Name()))
 			}
 		}
@@ -730,7 +732,60 @@ func publishBuild(buildDir, out string) error {
 	return nil
 }
 
+func isLockStale(lockPath string) bool {
+	st, err := os.Stat(lockPath)
+	if err != nil {
+		return false
+	}
+	if time.Since(st.ModTime()) > 30*time.Minute {
+		return true
+	}
+	if runtime.GOOS == "linux" {
+		if b, err := os.ReadFile(lockPath); err == nil {
+			fields := strings.Fields(string(b))
+			if len(fields) > 0 {
+				if pid, perr := strconv.Atoi(fields[0]); perr == nil && pid > 0 {
+					if _, serr := os.Stat(fmt.Sprintf("/proc/%d", pid)); os.IsNotExist(serr) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+func acquireBuildLock(out string) (func(), error) {
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		return nil, err
+	}
+	lockPath := filepath.Join(out, ".build.lock")
+	for attempt := 0; attempt < 2; attempt++ {
+		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if err == nil {
+			_, _ = fmt.Fprintf(f, "%d %d\n", os.Getpid(), time.Now().Unix())
+			_ = f.Close()
+			return func() { _ = os.Remove(lockPath) }, nil
+		}
+		if os.IsExist(err) && isLockStale(lockPath) {
+			_ = os.Remove(lockPath)
+			continue
+		}
+		if os.IsExist(err) {
+			return nil, errors.New("已有构建任务正在运行，跳过本次更新")
+		}
+		return nil, err
+	}
+	return nil, errors.New("已有构建任务正在运行，跳过本次更新")
+}
+
 func runOnce(cfg Config) (int, int, error) {
+	unlock, err := acquireBuildLock(cfg.Out)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer unlock()
+
 	chs, cityCounts, err := collect(cfg.City, cfg.Extra)
 	if err != nil {
 		return 0, 0, err

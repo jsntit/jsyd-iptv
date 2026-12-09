@@ -21,29 +21,32 @@ ensure_uci_default() {
 	fi
 }
 
-# 补齐 apk 升级后缺失的默认项并自动迁移 r1 的 tmpfs data_dir
-UCI_DIRTY=0
-[ -f /etc/config/jsyd-iptv ] || touch /etc/config/jsyd-iptv
-if ! uci -q get jsyd-iptv.main >/dev/null 2>&1; then
-	uci set jsyd-iptv.main='jsyd_iptv'
-	UCI_DIRTY=1
+# print-url 快速路径：只读配置，不写 UCI、不建目录
+if [ "$ACTION" != "print-url" ]; then
+	# 补齐 apk 升级后缺失的默认项并自动迁移 r1 的 tmpfs data_dir
+	UCI_DIRTY=0
+	[ -f /etc/config/jsyd-iptv ] || touch /etc/config/jsyd-iptv
+	if ! uci -q get jsyd-iptv.main >/dev/null 2>&1; then
+		uci set jsyd-iptv.main='jsyd_iptv'
+		UCI_DIRTY=1
+	fi
+	if [ "$(uci -q get jsyd-iptv.main.data_dir 2>/dev/null)" = "/var/lib/jsyd-iptv" ]; then
+		uci set jsyd-iptv.main.data_dir='/usr/lib/jsyd-iptv'
+		UCI_DIRTY=1
+	fi
+	ensure_uci_default enabled        '1'
+	ensure_uci_default mode           'static'
+	ensure_uci_default city           '320600'
+	ensure_uci_default out_dir        '/www/iptv'
+	ensure_uci_default data_dir       '/usr/lib/jsyd-iptv'
+	ensure_uci_default port           '12123'
+	ensure_uci_default schedule       '03:30'
+	ensure_uci_default extra          '0'
+	ensure_uci_default multicast      '0'
+	ensure_uci_default split_epg      '0'
+	ensure_uci_default epg_cache_days '2'
+	[ "$UCI_DIRTY" = "1" ] && uci commit jsyd-iptv
 fi
-if [ "$(uci -q get jsyd-iptv.main.data_dir 2>/dev/null)" = "/var/lib/jsyd-iptv" ]; then
-	uci set jsyd-iptv.main.data_dir='/usr/lib/jsyd-iptv'
-	UCI_DIRTY=1
-fi
-ensure_uci_default enabled        '1'
-ensure_uci_default mode           'static'
-ensure_uci_default city           '320600'
-ensure_uci_default out_dir        '/www/iptv'
-ensure_uci_default data_dir       '/usr/lib/jsyd-iptv'
-ensure_uci_default port           '12123'
-ensure_uci_default schedule       '03:30'
-ensure_uci_default extra          '0'
-ensure_uci_default multicast      '0'
-ensure_uci_default split_epg      '0'
-ensure_uci_default epg_cache_days '2'
-[ "$UCI_DIRTY" = "1" ] && uci commit jsyd-iptv
 
 config_load jsyd-iptv
 config_get MODE main mode "static"
@@ -60,7 +63,7 @@ config_get EPG_CACHE_DAYS main epg_cache_days "2"
 
 detect_lan_ip() {
 	local ip
-	ip="$(uci -q get network.lan.ipaddr 2>/dev/null | cut -d'/' -f1)"
+	ip="$(uci -q get network.lan.ipaddr 2>/dev/null | awk '{print $1}' | cut -d'/' -f1)"
 	if [ -z "$ip" ]; then
 		ip="$(ip -4 addr show br-lan 2>/dev/null | awk '/inet /{print $2; exit}' | cut -d'/' -f1)"
 	fi
@@ -92,8 +95,14 @@ compute_base_url() {
 	fi
 }
 
-mkdir -p "$OUT_DIR" "$DATA_DIR"
 EFF_BASE_URL="$(compute_base_url)"
+
+if [ "$ACTION" = "print-url" ]; then
+	printf '%s\n' "$EFF_BASE_URL"
+	exit 0
+fi
+
+mkdir -p "$OUT_DIR" "$DATA_DIR"
 
 case "$ACTION" in
 	once|test-cdn)
@@ -125,6 +134,13 @@ case "$ACTION" in
 			[ "$SPLIT_EPG" = "1" ] && set -- "$@" --split-epg
 			"$BIN" "$@" >> "$LOG_FILE" 2>&1
 			RC=$?
+			# 服务模式下通知常驻进程热重载内存映射与 EPG 缓存
+			if [ "$RC" -eq 0 ] && [ "$MODE" = "server" ]; then
+				for dpid in $(pgrep -f "/usr/bin/jsyd-iptv .*--port" 2>/dev/null); do
+					kill -HUP "$dpid" 2>/dev/null && \
+						echo "[$(date '+%Y-%m-%d %H:%M:%S')] Notified daemon reload via SIGHUP (pid=$dpid)" >> "$LOG_FILE"
+				done
+			fi
 		fi
 		echo "[$(date '+%Y-%m-%d %H:%M:%S')] Done (exit=$RC)" >> "$LOG_FILE"
 		exit "$RC"

@@ -33,15 +33,43 @@ function loadConfig() {
 	return cfg;
 }
 
-function getEffectiveBaseUrl(cfg) {
-	let p = fs.popen('/usr/libexec/jsyd-iptv-run print-url 2>/dev/null');
+function detectLanIp() {
+	let u = cursor();
+	let raw = u.get('network', 'lan', 'ipaddr');
+	let ip = '';
+	if (type(raw) == 'array' && length(raw) > 0)
+		ip = trim(raw[0] || '');
+	else if (type(raw) == 'string')
+		ip = trim(split(raw, /\s+/)[0] || '');
+	if (length(ip) > 0) {
+		ip = split(ip, '/')[0] || '';
+		if (length(ip) > 0)
+			return ip;
+	}
+	let p = fs.popen("ip -4 addr show br-lan 2>/dev/null | awk '/inet /{print $2; exit}' | cut -d'/' -f1");
 	if (p) {
 		let s = trim(p.read('all') || '');
 		p.close();
 		if (length(s) > 0)
 			return s;
 	}
-	return cfg.base_url;
+	return '192.168.1.1';
+}
+
+function getEffectiveBaseUrl(cfg) {
+	let b = trim(cfg.base_url || '');
+	if (length(b) > 0)
+		return replace(b, /\/+$/, '');
+	let ip = detectLanIp();
+	if (cfg.mode == 'static') {
+		let outDir = cfg.out_dir || '/www/iptv';
+		if (outDir == '/www')
+			return 'http://' + ip;
+		if (substr(outDir, 0, 5) == '/www/')
+			return 'http://' + ip + '/' + substr(outDir, 5);
+		return 'http://' + ip + '/iptv';
+	}
+	return 'http://' + ip + ':' + (cfg.port || '12123');
 }
 
 function isPidAlive(pid) {

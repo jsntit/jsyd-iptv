@@ -57,6 +57,36 @@ func TestScheduleParsing(t *testing.T) {
 	}
 }
 
+func TestBuildLock(t *testing.T) {
+	dir := t.TempDir()
+	unlock, err := acquireBuildLock(dir)
+	if err != nil {
+		t.Fatalf("first acquireBuildLock failed: %v", err)
+	}
+	if _, err := acquireBuildLock(dir); err == nil {
+		t.Fatalf("expected second concurrent acquireBuildLock to fail")
+	}
+	unlock()
+	unlock2, err := acquireBuildLock(dir)
+	if err != nil {
+		t.Fatalf("re-acquire after unlock failed: %v", err)
+	}
+	unlock2()
+
+	// 验证超期残留锁可自动清理
+	lockPath := filepath.Join(dir, ".build.lock")
+	if err := os.WriteFile(lockPath, []byte("999999 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := time.Now().Add(-2 * time.Hour)
+	_ = os.Chtimes(lockPath, oldTime, oldTime)
+	unlock3, err := acquireBuildLock(dir)
+	if err != nil {
+		t.Fatalf("expected stale lock to be reclaimed: %v", err)
+	}
+	unlock3()
+}
+
 func TestBuildValidatePublishAndHTTP(t *testing.T) {
 	tmp := t.TempDir()
 	now := time.Now().In(tz8)

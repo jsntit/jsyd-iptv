@@ -291,6 +291,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	watchReloadSignal(ctx, func() {
+		logf("[重载] 收到 SIGHUP，刷新频道映射与 EPG 缓存")
+		state.Reload()
+	})
+
 	if !cfg.ServeOnly {
 		go func() {
 			if _, _, err := runOnce(cfg); err != nil {
