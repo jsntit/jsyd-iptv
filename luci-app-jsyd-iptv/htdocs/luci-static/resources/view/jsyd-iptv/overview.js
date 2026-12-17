@@ -19,6 +19,12 @@ var callGenerate = rpc.declare({
 	expect: {}
 });
 
+var callStop = rpc.declare({
+	object: 'luci.jsyd_iptv',
+	method: 'stop',
+	expect: {}
+});
+
 var callListFiles = rpc.declare({
 	object: 'luci.jsyd_iptv',
 	method: 'list_files',
@@ -38,6 +44,12 @@ var callLog = rpc.declare({
 	params: [ 'lines' ],
 	expect: {}
 });
+
+var FORBIDDEN_OUT_DIRS = {
+	'/': true, '/www': true, '/etc': true, '/usr': true, '/var': true,
+	'/tmp': true, '/bin': true, '/sbin': true, '/lib': true, '/root': true,
+	'/dev': true, '/proc': true, '/sys': true, '/overlay': true, '/rom': true
+};
 
 function formatBytes(n) {
 	if (!n || n <= 0) return '0 B';
@@ -80,7 +92,11 @@ function copyText(text, label) {
 return view.extend({
 	activePreview: 'fongmi.m3u',
 	wasGenerating: false,
+	lastAction: 'once',
 	lastPreviewText: '',
+	lastStatusSig: '',
+	lastFilesSig: '',
+	idlePollTicks: 0,
 
 	load: function() {
 		return Promise.all([
@@ -97,15 +113,22 @@ return view.extend({
 		if (!st || !st.bin_exists) {
 			stateBadge = E('span', { 'style': 'color:#c0392b;font-weight:bold' }, _('缺少可执行文件 /usr/bin/jsyd-iptv'));
 		} else if (st.generating) {
-			stateBadge = E('span', { 'style': 'color:#e67e22;font-weight:bold' }, _('正在抓取频道并生成直播源与节目单...'));
+			stateBadge = E('span', { 'style': 'color:#e67e22;font-weight:bold' },
+				st.generating_action === 'test-cdn'
+					? _('正在测速 CDN 池...')
+					: _('正在抓取频道并生成直播源与节目单...'));
 		} else if (st.mode === 'server') {
 			stateBadge = st.daemon_running
-				? E('span', { 'style': 'color:#27ae60;font-weight:bold' }, _('内置 HTTP 服务运行中') + ' (:' + st.port + ')')
-				: E('span', { 'style': 'color:#7f8c8d;font-weight:bold' }, _('内置 HTTP 服务未运行'));
+				? E('span', { 'style': 'color:#27ae60;font-weight:bold' }, _('内置 HTTP 服务运行中') + ' (' + (st.bind || '0.0.0.0') + ':' + st.port + ')')
+				: E('span', { 'style': 'color:#7f8c8d;font-weight:bold' },
+					st.enabled ? _('内置 HTTP 服务未运行') : _('内置 HTTP 服务未启用（可勾选下方「启用自动更新 / 服务」）'));
 		} else {
-			stateBadge = meta
-				? E('span', { 'style': 'color:#27ae60;font-weight:bold' }, _('静态托管就绪（复用 uhttpd）'))
-				: E('span', { 'style': 'color:#7f8c8d;font-weight:bold' }, _('尚未生成（请点击「立即生成 / 更新」）'));
+			if (meta) {
+				stateBadge = E('span', { 'style': 'color:#27ae60;font-weight:bold' },
+					st.enabled ? _('静态托管就绪（复用 uhttpd · 已启用定时）') : _('静态托管就绪（复用 uhttpd · 仅手动更新）'));
+			} else {
+				stateBadge = E('span', { 'style': 'color:#7f8c8d;font-weight:bold' }, _('尚未生成（请点击「立即生成 / 更新」）'));
+			}
 		}
 
 		var rows = [
@@ -192,10 +215,10 @@ return view.extend({
 		return E('table', { 'class': 'table' }, rows);
 	},
 
-	switchPreview: function(target) {
+	switchPreview: function(target, silent) {
 		var self = this;
 		this.activePreview = target;
-		var tabs = document.querySelectorAll('#jsyd-preview-tabs button');
+		var tabs = document.querySelectorAll('#jsyd-preview-tabs button[data-target]');
 		for (var i = 0; i < tabs.length; i++) {
 			var btn = tabs[i];
 			if (btn.getAttribute('data-target') === target) {
@@ -207,7 +230,8 @@ return view.extend({
 
 		var metaEl = document.getElementById('jsyd-preview-meta');
 		var preEl = document.getElementById('jsyd-preview-box');
-		if (metaEl) metaEl.textContent = _('正在加载 ') + (target === '__log__' ? _('运行日志') : target) + '...';
+		if (metaEl && !silent)
+			metaEl.textContent = _('正在加载 ') + (target === '__log__' ? _('运行日志') : target) + '...';
 
 		var prom = (target === '__log__')
 			? callLog(150)
@@ -215,6 +239,7 @@ return view.extend({
 
 		return prom.then(function(res) {
 			if (!preEl || !metaEl) return;
+			if (self.activePreview !== target) return;
 			if (!res || !res.exists) {
 				self.lastPreviewText = '';
 				metaEl.textContent = (target === '__log__') ? _('暂无运行日志。') : (_('文件尚未生成：') + target);
@@ -223,50 +248,96 @@ return view.extend({
 					: _('点击上方「立即生成 / 更新」按钮，生成完成后将自动在此显示 M3U 等文件内容。');
 				return;
 			}
-			self.lastPreviewText = res.content || '';
+			var content = res.content || '';
+			self.lastPreviewText = content;
 			var info = (target === '__log__' ? _('运行日志') : res.name) +
 				' · ' + formatBytes(res.total_bytes || 0);
 			if (res.shown_lines) info += ' · ' + _('显示前 ') + res.shown_lines + ' ' + _('行');
 			if (res.truncated) info += '（' + _('已截断，点上方「打开」查看完整文件') + '）';
 			metaEl.textContent = info;
-			preEl.textContent = res.content || '';
-			if (target === '__log__') {
-				preEl.scrollTop = preEl.scrollHeight;
+			if (preEl.textContent !== content) {
+				preEl.textContent = content;
+				if (target === '__log__') {
+					preEl.scrollTop = preEl.scrollHeight;
+				}
 			}
 		});
 	},
 
-	refreshAll: function() {
+	updateActionButtons: function(st) {
+		var busy = !!(st && st.generating);
+		var action = (st && st.generating_action) || this.lastAction;
+		var genBtn = document.getElementById('jsyd-btn-generate');
+		var cdnBtn = document.getElementById('jsyd-btn-cdn');
+		var stopBtn = document.getElementById('jsyd-btn-stop');
+
+		if (genBtn) {
+			genBtn.disabled = busy;
+			genBtn.textContent = (busy && action !== 'test-cdn') ? _('正在生成...') : _('立即生成 / 更新');
+		}
+		if (cdnBtn) {
+			cdnBtn.disabled = busy;
+			cdnBtn.textContent = (busy && action === 'test-cdn') ? _('正在测速...') : _('仅测速 CDN');
+		}
+		if (stopBtn) {
+			stopBtn.style.display = busy ? '' : 'none';
+		}
+	},
+
+	refreshAll: function(force) {
 		var self = this;
+		if (!force && !this.wasGenerating) {
+			this.idlePollTicks++;
+			if (this.idlePollTicks < 5) {
+				return Promise.resolve();
+			}
+		}
+		this.idlePollTicks = 0;
+
 		return Promise.all([ callStatus(), callListFiles() ]).then(function(results) {
 			var st = results[0] || {};
 			var files = results[1] || {};
 
-			var statusWrap = document.getElementById('jsyd-status-wrap');
-			if (statusWrap) {
-				statusWrap.innerHTML = '';
-				statusWrap.appendChild(self.renderStatusCard(st));
+			var stSig = JSON.stringify(st);
+			if (force || stSig !== self.lastStatusSig) {
+				self.lastStatusSig = stSig;
+				var statusWrap = document.getElementById('jsyd-status-wrap');
+				if (statusWrap) {
+					statusWrap.innerHTML = '';
+					statusWrap.appendChild(self.renderStatusCard(st));
+				}
 			}
 
-			var filesWrap = document.getElementById('jsyd-files-wrap');
-			if (filesWrap) {
-				filesWrap.innerHTML = '';
-				filesWrap.appendChild(self.renderFilesTable(files));
+			var filesSig = JSON.stringify(files);
+			if (force || filesSig !== self.lastFilesSig) {
+				self.lastFilesSig = filesSig;
+				var filesWrap = document.getElementById('jsyd-files-wrap');
+				if (filesWrap) {
+					filesWrap.innerHTML = '';
+					filesWrap.appendChild(self.renderFilesTable(files));
+				}
 			}
 
-			var genBtn = document.getElementById('jsyd-btn-generate');
-			if (genBtn) {
-				genBtn.disabled = !!st.generating;
-				genBtn.textContent = st.generating ? _('正在生成...') : _('立即生成 / 更新');
-			}
+			self.updateActionButtons(st);
 
 			if (st.generating) {
-				self.wasGenerating = true;
-				self.switchPreview('__log__');
+				if (st.generating_action)
+					self.lastAction = st.generating_action;
+				if (!self.wasGenerating) {
+					self.wasGenerating = true;
+					self.switchPreview('__log__', true);
+				} else if (self.activePreview === '__log__') {
+					self.switchPreview('__log__', true);
+				}
 			} else if (self.wasGenerating) {
 				self.wasGenerating = false;
-				ui.addNotification(null, E('p', _('生成完成！下方产物列表与预览内容已自动刷新。')), 'info');
-				self.switchPreview('fongmi.m3u');
+				if (self.lastAction === 'test-cdn') {
+					ui.addNotification(null, E('p', _('CDN 测速完成！结果已写入运行日志与 cdn.txt 缓存。')), 'info');
+					self.switchPreview('__log__', true);
+				} else {
+					ui.addNotification(null, E('p', _('生成完成！下方产物列表与预览内容已自动刷新。')), 'info');
+					self.switchPreview('fongmi.m3u', true);
+				}
 			}
 		});
 	},
@@ -276,14 +347,23 @@ return view.extend({
 		return callGenerate(action).then(function(res) {
 			if (res && res.started) {
 				self.wasGenerating = true;
+				self.lastAction = action;
 				ui.addNotification(null, E('p', action === 'test-cdn'
 					? _('已在后台启动 CDN 测速，下方将实时显示日志...')
 					: _('已在后台启动直播源与节目单生成，下方将实时显示日志...')), 'info');
 				self.switchPreview('__log__');
-				self.refreshAll();
+				self.refreshAll(true);
 			} else {
 				ui.addNotification(null, E('p', (res && res.message) || _('启动任务失败')), 'warning');
 			}
+		});
+	},
+
+	triggerStop: function() {
+		var self = this;
+		return callStop().then(function() {
+			ui.addNotification(null, E('p', _('已发送停止信号，任务将在数秒内退出并释放锁。')), 'info');
+			window.setTimeout(function() { self.refreshAll(true); }, 1000);
 		});
 	},
 
@@ -292,6 +372,12 @@ return view.extend({
 		var st = data[1] || {};
 		var fileRes = data[2] || {};
 		var initPreview = data[3] || {};
+
+		this.lastStatusSig = JSON.stringify(st);
+		this.lastFilesSig = JSON.stringify(fileRes);
+		this.wasGenerating = !!st.generating;
+		if (st.generating_action)
+			this.lastAction = st.generating_action;
 
 		var previewTabs = [
 			{ id: 'fongmi.m3u',  label: 'fongmi.m3u' },
@@ -324,16 +410,25 @@ return view.extend({
 						'class': 'cbi-button cbi-button-apply',
 						'disabled': st.generating ? 'disabled' : null,
 						'click': function() { self.triggerAction('once'); }
-					}, st.generating ? _('正在生成...') : _('立即生成 / 更新')),
+					}, (st.generating && st.generating_action !== 'test-cdn') ? _('正在生成...') : _('立即生成 / 更新')),
 					E('button', {
+						'id': 'jsyd-btn-cdn',
 						'type': 'button',
 						'class': 'cbi-button cbi-button-action',
+						'disabled': st.generating ? 'disabled' : null,
 						'click': function() { self.triggerAction('test-cdn'); }
-					}, _('仅测速 CDN')),
+					}, (st.generating && st.generating_action === 'test-cdn') ? _('正在测速...') : _('仅测速 CDN')),
+					E('button', {
+						'id': 'jsyd-btn-stop',
+						'type': 'button',
+						'class': 'cbi-button cbi-button-negative',
+						'style': st.generating ? '' : 'display:none',
+						'click': function() { self.triggerStop(); }
+					}, _('停止任务')),
 					E('button', {
 						'type': 'button',
 						'class': 'cbi-button cbi-button-neutral',
-						'click': function() { self.refreshAll().then(function() { self.switchPreview(self.activePreview); }); }
+						'click': function() { self.refreshAll(true).then(function() { self.switchPreview(self.activePreview); }); }
 					}, _('刷新'))
 				]),
 				E('div', { 'id': 'jsyd-status-wrap' }, this.renderStatusCard(st))
@@ -381,7 +476,7 @@ return view.extend({
 		]);
 
 		var m = new form.Map('jsyd-iptv', _('参数配置'),
-			_('保存并应用后会写入 /etc/config/jsyd-iptv 并自动重载定时任务或服务。'));
+			_('保存并应用后会写入 /etc/config/jsyd-iptv 并自动重载定时任务或服务；静态模式下修改地市/附加选项后请再点一次「立即生成 / 更新」刷新产物。'));
 
 		var s = m.section(form.NamedSection, 'main', 'jsyd_iptv', _('生成器设置'));
 		s.addremove = false;
@@ -389,9 +484,9 @@ return view.extend({
 		var o;
 
 		o = s.option(form.Flag, 'enabled', _('启用自动更新 / 服务'),
-			_('静态模式自动写入 cron 定时任务（零常驻内存）；服务模式由 procd 守护运行。'));
+			_('默认关闭（可仅通过上方按钮按需手动生成）。开启后：静态模式写入 cron 定时任务（零常驻内存）；服务模式由 procd 守护运行。'));
 		o.rmempty = false;
-		o.default = '1';
+		o.default = '0';
 
 		o = s.option(form.ListValue, 'mode', _('运行模式'));
 		o.value('static', _('静态托管模式（--static，复用路由器 uhttpd，零常驻内存）'));
@@ -412,9 +507,17 @@ return view.extend({
 		o.rmempty = false;
 
 		o = s.option(form.Value, 'out_dir', _('输出目录（--out）'),
-			_('静态模式下建议保持在 /www/ 下（默认 /www/iptv，关闭按台拆分时约占 16 MB；开启按台拆分约 37 MB，小闪存设备可指到外挂存储或改用服务模式）。'));
+			_('必须为独立子目录（禁止填 /www 或系统根目录）。静态精简模式默认 /www/iptv 约占 10 MB；小闪存设备可指向外挂存储或 /tmp/iptv（再软链至 /www/iptv 实现零闪存磨损）。'));
 		o.default = '/www/iptv';
 		o.rmempty = false;
+		o.validate = function(section_id, value) {
+			var v = (value || '').trim().replace(/\/+$/, '') || '/';
+			if (v.charAt(0) !== '/')
+				return _('请输入绝对路径（例如 /www/iptv）');
+			if (FORBIDDEN_OUT_DIRS[v])
+				return _('禁止设为系统根目录（' + v + '），请使用独立子目录如 /www/iptv');
+			return true;
+		};
 
 		o = s.option(form.Value, 'data_dir', _('数据与缓存目录（--data-dir）'),
 			_('存放 cdn.txt 测速缓存与服务模式台标；默认 /usr/lib/jsyd-iptv（持久保存在 overlay，重启不丢失）。'));
@@ -425,7 +528,14 @@ return view.extend({
 			_('留空自动按路由器 LAN IP 拼接（如 http://192.168.1.1/iptv）。'));
 		o.placeholder = 'http://192.168.1.1/iptv';
 
-		o = s.option(form.Value, 'port', _('HTTP 监听端口（--port）'));
+		o = s.option(form.Value, 'bind', _('HTTP 监听地址（--bind）'),
+			_('默认 0.0.0.0（允许局域网设备直连）；若仅通过本机 Nginx / Lucky 反代可改为 127.0.0.1。'));
+		o.datatype = 'ipaddr';
+		o.default = '0.0.0.0';
+		o.depends('mode', 'server');
+
+		o = s.option(form.Value, 'port', _('HTTP 监听端口（--port）'),
+			_('避免与 uhttpd 的 80/443 端口冲突。'));
 		o.datatype = 'port';
 		o.default = '12123';
 		o.depends('mode', 'server');
@@ -444,7 +554,7 @@ return view.extend({
 		o.rmempty = false;
 
 		o = s.option(form.Flag, 'split_epg', _('额外拆分按台 EPG JSON（--split-epg）'),
-			_('默认关闭（FongMi/TVBox 静态托管使用 epg.xml，省约 20 MB 与 2200+ 小文件）；仅定制客户端直读 /epg/<id>/<日期>.json 时开启。'));
+			_('默认关闭（静态模式仅生成 epg.xml / epg.xml.gz，省约 26 MB 与 2200+ 小文件）；仅定制客户端直读 /epg/<id>/<日期>.json 时开启。'));
 		o.default = '0';
 		o.rmempty = false;
 
@@ -455,7 +565,7 @@ return view.extend({
 		o.depends('mode', 'server');
 
 		poll.add(function() {
-			return self.refreshAll();
+			return self.refreshAll(false);
 		}, 3);
 
 		return m.render().then(function(formNode) {

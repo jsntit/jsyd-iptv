@@ -57,6 +57,19 @@ func TestScheduleParsing(t *testing.T) {
 	}
 }
 
+func TestValidateOutDir(t *testing.T) {
+	for _, bad := range []string{"", ".", "/", "/www", "/etc", "/tmp", "/usr"} {
+		if err := validateOutDir(bad); err == nil {
+			t.Fatalf("expected validateOutDir(%q) to fail", bad)
+		}
+	}
+	for _, good := range []string{"/www/iptv", "/tmp/iptv", "/mnt/sda1/iptv"} {
+		if err := validateOutDir(good); err != nil {
+			t.Fatalf("expected validateOutDir(%q) to pass, got %v", good, err)
+		}
+	}
+}
+
 func TestBuildLock(t *testing.T) {
 	dir := t.TempDir()
 	unlock, err := acquireBuildLock(dir)
@@ -143,16 +156,22 @@ func TestBuildValidatePublishAndHTTP(t *testing.T) {
 		t.Fatalf("validateBuild static failed: ok=%v detail=%v", ok, detail)
 	}
 
-	// 验证 --static 默认不强行写按台拆分 JSON（省闪存），显式 splitEPG=true 才落盘
+	// 验证 --static 默认不写按台拆分 JSON 也不写 epg/day/*.json（极致省闪存），显式 splitEPG=true 才落盘
 	if _, err := os.Stat(filepath.Join(buildStatic, "epg", chs[0].UUID, today+".json")); !os.IsNotExist(err) {
 		t.Fatalf("static mode without splitEPG should not write per-channel epg json")
+	}
+	if _, err := os.Stat(filepath.Join(buildStatic, "epg", "day", today+".json")); !os.IsNotExist(err) {
+		t.Fatalf("static mode without splitEPG should not write epg/day json")
+	}
+	if detail["epg"] != "xml-only" {
+		t.Fatalf("expected xml-only epg detail in static lean mode, got %v", detail["epg"])
 	}
 	diypB, _ := os.ReadFile(filepath.Join(buildStatic, "diyp.txt"))
 	if strings.Contains(string(diypB), "/gitv_live/") || strings.Contains(string(diypB), "/diyp.php") {
 		t.Fatalf("static diyp.txt leaked dynamic route")
 	}
 
-	// 验证 --static + --split-epg 正常产出按台 JSON
+	// 验证 --static + --split-epg 正常产出按台 JSON 与 epg/day JSON
 	buildSplit := filepath.Join(tmp, "build_split")
 	if _, err := buildOutputs(buildSplit, "223.110.247.216", chs, progs, "2026-12-07 16:50:00",
 		baseStatic, defaultCity, false, map[string]int{"南通": 1}, true, true); err != nil {
@@ -165,14 +184,22 @@ func TestBuildValidatePublishAndHTTP(t *testing.T) {
 		t.Fatalf("validateBuild split failed: %v", d2)
 	}
 
-	// 写入旧垃圾文件，验证 publishBuild 原子替换并保留 logo/
+	// 写入旧残留 epg/day 和无关用户文件，验证 publishBuild 清理旧 epg/、保留 logo/ 且不误删无关用户文件
 	_ = os.MkdirAll(filepath.Join(outStatic, "epg", "day"), 0o755)
 	_ = os.WriteFile(filepath.Join(outStatic, "epg", "day", "2020-01-01.json"), []byte("{}"), 0o644)
+	_ = os.WriteFile(filepath.Join(outStatic, "keep-user.html"), []byte("ok"), 0o644)
+	_ = os.WriteFile(filepath.Join(outStatic, "stale.tmp"), []byte("tmp"), 0o644)
 	if err := publishBuild(buildStatic, outStatic); err != nil {
 		t.Fatalf("publishBuild err=%v", err)
 	}
 	if _, err := os.Stat(filepath.Join(outStatic, "epg", "day", "2020-01-01.json")); !os.IsNotExist(err) {
 		t.Fatalf("stale day file not cleaned")
+	}
+	if _, err := os.Stat(filepath.Join(outStatic, "stale.tmp")); !os.IsNotExist(err) {
+		t.Fatalf("stale .tmp file not cleaned")
+	}
+	if _, err := os.Stat(filepath.Join(outStatic, "keep-user.html")); err != nil {
+		t.Fatalf("unrelated user file was unexpectedly deleted")
 	}
 	if _, err := os.Stat(filepath.Join(outStatic, "logo", "aabbccddeeff.png")); err != nil {
 		t.Fatalf("logo dir not preserved")

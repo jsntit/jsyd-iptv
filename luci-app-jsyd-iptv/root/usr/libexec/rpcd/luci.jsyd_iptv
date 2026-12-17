@@ -8,6 +8,12 @@ import { cursor } from 'uci';
 const LOG_FILE = '/tmp/jsyd-iptv.log';
 const PID_FILE = '/tmp/jsyd-iptv-gen.pid';
 
+const FORBIDDEN_OUT_DIRS = {
+	'/': true, '/www': true, '/etc': true, '/usr': true, '/var': true,
+	'/tmp': true, '/bin': true, '/sbin': true, '/lib': true, '/root': true,
+	'/dev': true, '/proc': true, '/sys': true, '/overlay': true, '/rom': true
+};
+
 const ALLOWED_FILES = {
 	'fongmi.json': { label: 'FongMi TV 配置', preview: true },
 	'fongmi.m3u':  { label: 'M3U 直播源（通用）', preview: true },
@@ -18,19 +24,29 @@ const ALLOWED_FILES = {
 	'.meta.json':  { label: '本次生成元信息', preview: true }
 };
 
+function normalizeDir(d, fallback) {
+	let s = trim(d || '');
+	if (length(s) == 0) return fallback;
+	s = replace(s, /\/+$/, '');
+	return length(s) > 0 ? s : '/';
+}
+
 function loadConfig() {
 	let u = cursor();
-	let cfg = {
-		enabled:  u.get('jsyd-iptv', 'main', 'enabled') || '1',
+	let enabledVal = u.get('jsyd-iptv', 'main', 'enabled');
+	if (enabledVal == null || enabledVal == '')
+		enabledVal = '0';
+	return {
+		enabled:  enabledVal,
 		mode:     u.get('jsyd-iptv', 'main', 'mode') || 'static',
 		city:     u.get('jsyd-iptv', 'main', 'city') || '320600',
-		out_dir:  u.get('jsyd-iptv', 'main', 'out_dir') || '/www/iptv',
-		data_dir: u.get('jsyd-iptv', 'main', 'data_dir') || '/usr/lib/jsyd-iptv',
-		base_url: u.get('jsyd-iptv', 'main', 'base_url') || '',
+		out_dir:  normalizeDir(u.get('jsyd-iptv', 'main', 'out_dir'), '/www/iptv'),
+		data_dir: normalizeDir(u.get('jsyd-iptv', 'main', 'data_dir'), '/usr/lib/jsyd-iptv'),
+		base_url: trim(u.get('jsyd-iptv', 'main', 'base_url') || ''),
+		bind:     trim(u.get('jsyd-iptv', 'main', 'bind') || '') || '0.0.0.0',
 		port:     u.get('jsyd-iptv', 'main', 'port') || '12123',
 		schedule: u.get('jsyd-iptv', 'main', 'schedule') || '03:30'
 	};
-	return cfg;
 }
 
 function detectLanIp() {
@@ -62,34 +78,66 @@ function getEffectiveBaseUrl(cfg) {
 		return replace(b, /\/+$/, '');
 	let ip = detectLanIp();
 	if (cfg.mode == 'static') {
-		let outDir = cfg.out_dir || '/www/iptv';
-		if (outDir == '/www')
-			return 'http://' + ip;
-		if (substr(outDir, 0, 5) == '/www/')
+		let outDir = normalizeDir(cfg.out_dir, '/www/iptv');
+		if (substr(outDir, 0, 5) == '/www/' && length(outDir) > 5)
 			return 'http://' + ip + '/' + substr(outDir, 5);
 		return 'http://' + ip + '/iptv';
 	}
 	return 'http://' + ip + ':' + (cfg.port || '12123');
 }
 
-function isPidAlive(pid) {
-	if (!pid) return false;
-	return fs.stat('/proc/' + pid) != null;
+function readProcCmdline(pid) {
+	if (!pid || !match(pid, /^[0-9]+$/))
+		return '';
+	let raw = fs.readfile('/proc/' + pid + '/cmdline');
+	if (!raw)
+		return '';
+	return replace(raw, /\x00/g, ' ');
 }
 
-function isGenerating() {
+function isJsydPid(pid) {
+	let cmd = readProcCmdline(pid);
+	return length(cmd) > 0 && index(cmd, 'jsyd-iptv') >= 0;
+}
+
+// 同时识别手动/cron 运行态（PID_FILE）与 Go 层构建锁（.build.lock，含服务模式开机首次生成）
+function detectGenerating(outDir) {
 	let raw = fs.readfile(PID_FILE);
-	if (!raw) return false;
-	let pid = trim(raw);
-	return isPidAlive(pid);
+	if (raw) {
+		let pid = trim(raw);
+		let cmd = readProcCmdline(pid);
+		if (length(cmd) > 0 && index(cmd, 'jsyd-iptv') >= 0) {
+			return {
+				active: true,
+				action: index(cmd, 'test-cdn') >= 0 ? 'test-cdn' : 'once'
+			};
+		}
+	}
+	if (outDir) {
+		let lockRaw = fs.readfile(outDir + '/.build.lock');
+		if (lockRaw) {
+			let bpid = split(trim(lockRaw), /\s+/)[0] || '';
+			if (isJsydPid(bpid)) {
+				return { active: true, action: 'once' };
+			}
+		}
+	}
+	return { active: false, action: '' };
 }
 
+// 纯 /proc 扫描，零外部命令依赖（不依赖 pgrep）
 function isDaemonRunning() {
-	let p = fs.popen('pgrep -f "/usr/bin/jsyd-iptv .*--port" 2>/dev/null');
-	if (!p) return false;
-	let out = trim(p.read('all') || '');
-	p.close();
-	return length(out) > 0;
+	let entries = fs.lsdir('/proc');
+	if (!entries)
+		return false;
+	for (let name in entries) {
+		if (!match(name, /^[0-9]+$/))
+			continue;
+		let cmd = readProcCmdline(name);
+		if (index(cmd, '/usr/bin/jsyd-iptv') >= 0 && index(cmd, '--port') >= 0)
+			return true;
+	}
+	return false;
 }
 
 function readMeta(outDir) {
@@ -157,17 +205,19 @@ const methods = {
 		let cfg = loadConfig();
 		let meta = readMeta(cfg.out_dir);
 		let baseUrl = getEffectiveBaseUrl(cfg);
-		let gen = isGenerating();
+		let genState = detectGenerating(cfg.out_dir);
 		let srv = isDaemonRunning();
 		let binOk = fs.stat('/usr/bin/jsyd-iptv') != null;
 		return {
 			bin_exists: binOk,
-			generating: gen,
+			generating: genState.active,
+			generating_action: genState.action,
 			daemon_running: srv,
 			mode: cfg.mode,
 			enabled: cfg.enabled == '1',
 			city: cfg.city,
 			out_dir: cfg.out_dir,
+			bind: cfg.bind,
 			port: cfg.port,
 			schedule: cfg.schedule,
 			base_url: baseUrl,
@@ -177,14 +227,23 @@ const methods = {
 
 	generate: function(args) {
 		let action = (args && args.action == 'test-cdn') ? 'test-cdn' : 'once';
-		if (isGenerating()) {
-			return { started: false, already_running: true, message: '已有生成任务正在运行' };
+		let cfg = loadConfig();
+		if (FORBIDDEN_OUT_DIRS[cfg.out_dir]) {
+			return { started: false, message: '输出目录不能设为系统目录（' + cfg.out_dir + '），请修改为独立子目录如 /www/iptv' };
+		}
+		if (detectGenerating(cfg.out_dir).active) {
+			return { started: false, already_running: true, message: '已有生成或测速任务正在运行' };
 		}
 		if (!fs.stat('/usr/bin/jsyd-iptv')) {
 			return { started: false, message: '未找到 /usr/bin/jsyd-iptv 可执行文件' };
 		}
 		system(['/bin/sh', '-c', '/usr/libexec/jsyd-iptv-run ' + action + ' </dev/null >/dev/null 2>&1 &']);
 		return { started: true, action: action };
+	},
+
+	stop: function() {
+		system(['/usr/libexec/jsyd-iptv-run', 'stop']);
+		return { stopped: true };
 	},
 
 	list_files: function() {
@@ -229,8 +288,11 @@ const methods = {
 
 	log: function(args) {
 		let maxLines = (args && args.lines > 0 && args.lines <= 500) ? args.lines : 150;
+		let cfg = loadConfig();
 		let res = readTailLines(LOG_FILE, maxLines, 65536);
-		res.generating = isGenerating();
+		let genState = detectGenerating(cfg.out_dir);
+		res.generating = genState.active;
+		res.generating_action = genState.action;
 		return res;
 	}
 };
@@ -239,6 +301,7 @@ if (ARGV[0] == 'list') {
 	printf('%J\n', {
 		status: {},
 		generate: { action: 'str' },
+		stop: {},
 		list_files: {},
 		preview_file: { name: 'str', lines: 200 },
 		log: { lines: 150 }

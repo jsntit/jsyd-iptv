@@ -8,52 +8,12 @@ USE_PROCD=1
 CRON_FILE="/etc/crontabs/root"
 CRON_TAG="# jsyd-iptv-auto"
 
-ensure_uci_default() {
-	local key="$1" val="$2"
-	[ -n "$val" ] || return 0
-	if ! uci -q get "jsyd-iptv.main.${key}" >/dev/null 2>&1; then
-		uci set "jsyd-iptv.main.${key}=${val}"
-		UCI_DIRTY=1
-	fi
-}
-
-ensure_uci_defaults() {
-	UCI_DIRTY=0
-	[ -f /etc/config/jsyd-iptv ] || touch /etc/config/jsyd-iptv
-	if ! uci -q get jsyd-iptv.main >/dev/null 2>&1; then
-		uci set jsyd-iptv.main='jsyd_iptv'
-		UCI_DIRTY=1
-	fi
-
-	# 自动迁移 r1 老配置中位于 tmpfs 的 /var/lib/jsyd-iptv 到 overlay 持久目录
-	if [ "$(uci -q get jsyd-iptv.main.data_dir 2>/dev/null)" = "/var/lib/jsyd-iptv" ]; then
-		uci set jsyd-iptv.main.data_dir='/usr/lib/jsyd-iptv'
-		UCI_DIRTY=1
-	fi
-
-	# 补齐 apk 升级（.apk-new 未合并）或精简配置中缺失的默认选项，不覆盖用户已有显式值
-	ensure_uci_default enabled        '1'
-	ensure_uci_default mode           'static'
-	ensure_uci_default city           '320600'
-	ensure_uci_default out_dir        '/www/iptv'
-	ensure_uci_default data_dir       '/usr/lib/jsyd-iptv'
-	ensure_uci_default port           '12123'
-	ensure_uci_default schedule       '03:30'
-	ensure_uci_default extra          '0'
-	ensure_uci_default multicast      '0'
-	ensure_uci_default split_epg      '0'
-	ensure_uci_default epg_cache_days '2'
-
-	if [ "$UCI_DIRTY" = "1" ]; then
-		uci commit jsyd-iptv
-		logger -t jsyd-iptv "migrated/completed missing defaults in /etc/config/jsyd-iptv"
-	fi
-}
-
 clear_cron() {
 	[ -f "$CRON_FILE" ] || return 0
 	if grep -q "$CRON_TAG" "$CRON_FILE" 2>/dev/null; then
-		sed -i "/$CRON_TAG/d" "$CRON_FILE"
+		local tmp="${CRON_FILE}.jsyd.tmp.$$"
+		grep -v "$CRON_TAG" "$CRON_FILE" > "$tmp" 2>/dev/null || true
+		mv "$tmp" "$CRON_FILE"
 		/etc/init.d/cron reload >/dev/null 2>&1 || true
 	fi
 }
@@ -67,7 +27,12 @@ setup_cron() {
 			;;
 	esac
 	mkdir -p /etc/crontabs
-	touch "$CRON_FILE"
+	[ -f "$CRON_FILE" ] || : > "$CRON_FILE"
+
+	local tmp="${CRON_FILE}.jsyd.tmp.$$"
+	cp "$CRON_FILE" "$tmp"
+
+	local added=0
 	local old_ifs="$IFS"
 	IFS=','
 	for slot in $sched; do
@@ -79,21 +44,33 @@ setup_cron() {
 				h="${h#0}"; [ -n "$h" ] || h="0"
 				m="${m#0}"; [ -n "$m" ] || m="0"
 				if [ "$h" -ge 0 ] && [ "$h" -le 23 ] && [ "$m" -ge 0 ] && [ "$m" -le 59 ]; then
-					echo "$m $h * * * /usr/libexec/jsyd-iptv-run once >/dev/null 2>&1 $CRON_TAG" >> "$CRON_FILE"
+					echo "$m $h * * * /usr/libexec/jsyd-iptv-run once >/dev/null 2>&1 $CRON_TAG" >> "$tmp"
+					added=1
 				fi
 				;;
 		esac
 	done
 	IFS="$old_ifs"
-	/etc/init.d/cron reload >/dev/null 2>&1 || true
+
+	if [ "$added" -eq 1 ]; then
+		mv "$tmp" "$CRON_FILE"
+		if [ -x /etc/init.d/cron ]; then
+			/etc/init.d/cron enable >/dev/null 2>&1 || true
+			if /etc/init.d/cron running >/dev/null 2>&1; then
+				/etc/init.d/cron reload >/dev/null 2>&1 || true
+			else
+				/etc/init.d/cron start >/dev/null 2>&1 || true
+			fi
+		fi
+	else
+		rm -f "$tmp"
+	fi
 }
 
 start_service() {
 	local enabled mode schedule
-	ensure_uci_defaults
-
 	config_load jsyd-iptv
-	config_get_bool enabled main enabled 1
+	config_get_bool enabled main enabled 0
 	config_get mode main mode "static"
 	config_get schedule main schedule "03:30"
 
@@ -109,10 +86,11 @@ start_service() {
 		return 0
 	fi
 
-	# 内置 HTTP 服务模式：移除 cron，由 procd 守护常驻运行（内置定时更新）
+	# 内置 HTTP 服务模式：移除 cron，由 procd 守护常驻运行（内置定时更新 + 低内存 GC 限制）
 	clear_cron
 	procd_open_instance
 	procd_set_param command /usr/libexec/jsyd-iptv-run serve
+	procd_set_param env GOMEMLIMIT="32MiB" GOGC="40"
 	procd_set_param respawn 3600 5 5
 	procd_set_param stdout 1
 	procd_set_param stderr 1

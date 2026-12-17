@@ -216,6 +216,7 @@ type Config struct {
 	Out          string
 	LogoDir      string
 	CDNMark      string
+	Bind         string
 	Port         int
 	City         string
 	BaseURL      string
@@ -229,6 +230,22 @@ type Config struct {
 	EPGCacheDays int
 	Schedule     string
 	Interval     time.Duration
+}
+
+func validateOutDir(dir string) error {
+	clean := filepath.Clean(strings.TrimSpace(dir))
+	if clean == "" || clean == "." || clean == ".." {
+		return fmt.Errorf("输出目录不能为空或相对根目录：%q", dir)
+	}
+	if clean == string(filepath.Separator) || clean == filepath.VolumeName(clean)+string(filepath.Separator) {
+		return fmt.Errorf("禁止将输出目录设为系统根目录：%q", clean)
+	}
+	slashed := filepath.ToSlash(clean)
+	switch slashed {
+	case "/", "/www", "/etc", "/usr", "/var", "/tmp", "/bin", "/sbin", "/lib", "/root", "/dev", "/proc", "/sys", "/overlay", "/rom":
+		return fmt.Errorf("禁止将输出目录设为系统目录 %q（请使用独立子目录，如 /www/iptv 或 /tmp/iptv）", slashed)
+	}
+	return nil
 }
 
 func logf(format string, args ...any) {

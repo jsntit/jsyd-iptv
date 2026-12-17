@@ -24,6 +24,12 @@ msgstr "正在生成..."
 msgid "仅测速 CDN"
 msgstr "仅测速 CDN"
 
+msgid "正在测速..."
+msgstr "正在测速..."
+
+msgid "停止任务"
+msgstr "停止任务"
+
 msgid "刷新"
 msgstr "刷新"
 
@@ -69,6 +75,9 @@ msgstr "最后更新时间"
 msgid "缺少可执行文件 /usr/bin/jsyd-iptv"
 msgstr "缺少可执行文件 /usr/bin/jsyd-iptv"
 
+msgid "正在测速 CDN 池..."
+msgstr "正在测速 CDN 池..."
+
 msgid "正在抓取频道并生成直播源与节目单..."
 msgstr "正在抓取频道并生成直播源与节目单..."
 
@@ -78,8 +87,14 @@ msgstr "内置 HTTP 服务运行中"
 msgid "内置 HTTP 服务未运行"
 msgstr "内置 HTTP 服务未运行"
 
-msgid "静态托管就绪（复用 uhttpd）"
-msgstr "静态托管就绪（复用 uhttpd）"
+msgid "内置 HTTP 服务未启用（可勾选下方「启用自动更新 / 服务」）"
+msgstr "内置 HTTP 服务未启用（可勾选下方「启用自动更新 / 服务」）"
+
+msgid "静态托管就绪（复用 uhttpd · 已启用定时）"
+msgstr "静态托管就绪（复用 uhttpd · 已启用定时）"
+
+msgid "静态托管就绪（复用 uhttpd · 仅手动更新）"
+msgstr "静态托管就绪（复用 uhttpd · 仅手动更新）"
 
 msgid "尚未生成（请点击「立即生成 / 更新」）"
 msgstr "尚未生成（请点击「立即生成 / 更新」）"
@@ -159,6 +174,9 @@ msgstr "已复制到剪贴板："
 msgid "复制失败，请手动复制。"
 msgstr "复制失败，请手动复制。"
 
+msgid "CDN 测速完成！结果已写入运行日志与 cdn.txt 缓存。"
+msgstr "CDN 测速完成！结果已写入运行日志与 cdn.txt 缓存。"
+
 msgid "生成完成！下方产物列表与预览内容已自动刷新。"
 msgstr "生成完成！下方产物列表与预览内容已自动刷新。"
 
@@ -171,11 +189,14 @@ msgstr "已在后台启动直播源与节目单生成，下方将实时显示日
 msgid "启动任务失败"
 msgstr "启动任务失败"
 
+msgid "已发送停止信号，任务将在数秒内退出并释放锁。"
+msgstr "已发送停止信号，任务将在数秒内退出并释放锁。"
+
 msgid "参数配置"
 msgstr "参数配置"
 
-msgid "保存并应用后会写入 /etc/config/jsyd-iptv 并自动重载定时任务或服务。"
-msgstr "保存并应用后会写入 /etc/config/jsyd-iptv 并自动重载定时任务或服务。"
+msgid "保存并应用后会写入 /etc/config/jsyd-iptv 并自动重载定时任务或服务；静态模式下修改地市/附加选项后请再点一次「立即生成 / 更新」刷新产物。"
+msgstr "保存并应用后会写入 /etc/config/jsyd-iptv 并自动重载定时任务或服务；静态模式下修改地市/附加选项后请再点一次「立即生成 / 更新」刷新产物。"
 
 msgid "生成器设置"
 msgstr "生成器设置"
@@ -183,8 +204,8 @@ msgstr "生成器设置"
 msgid "启用自动更新 / 服务"
 msgstr "启用自动更新 / 服务"
 
-msgid "静态模式自动写入 cron 定时任务（零常驻内存）；服务模式由 procd 守护运行。"
-msgstr "静态模式自动写入 cron 定时任务（零常驻内存）；服务模式由 procd 守护运行。"
+msgid "默认关闭（可仅通过上方按钮按需手动生成）。开启后：静态模式写入 cron 定时任务（零常驻内存）；服务模式由 procd 守护运行。"
+msgstr "默认关闭（可仅通过上方按钮按需手动生成）。开启后：静态模式写入 cron 定时任务（零常驻内存）；服务模式由 procd 守护运行。"
 
 msgid "静态托管模式（--static，复用路由器 uhttpd，零常驻内存）"
 msgstr "静态托管模式（--static，复用路由器 uhttpd，零常驻内存）"
@@ -198,8 +219,11 @@ msgstr "本地组归属地市（--city）"
 msgid "输出目录（--out）"
 msgstr "输出目录（--out）"
 
-msgid "静态模式下建议保持在 /www/ 下（默认 /www/iptv，约占 37 MB 含 2200+ 拆分 EPG 文件；overlay 小于 150 MB 建议指到外挂存储或改用服务模式）。"
-msgstr "静态模式下建议保持在 /www/ 下（默认 /www/iptv，约占 37 MB 含 2200+ 拆分 EPG 文件；overlay 小于 150 MB 建议指到外挂存储或改用服务模式）。"
+msgid "必须为独立子目录（禁止填 /www 或系统根目录）。静态精简模式默认 /www/iptv 约占 10 MB；小闪存设备可指向外挂存储或 /tmp/iptv（再软链至 /www/iptv 实现零闪存磨损）。"
+msgstr "必须为独立子目录（禁止填 /www 或系统根目录）。静态精简模式默认 /www/iptv 约占 10 MB；小闪存设备可指向外挂存储或 /tmp/iptv（再软链至 /www/iptv 实现零闪存磨损）。"
+
+msgid "请输入绝对路径（例如 /www/iptv）"
+msgstr "请输入绝对路径（例如 /www/iptv）"
 
 msgid "数据与缓存目录（--data-dir）"
 msgstr "数据与缓存目录（--data-dir）"
@@ -213,8 +237,17 @@ msgstr "对外访问前缀（--base-url）"
 msgid "留空自动按路由器 LAN IP 拼接（如 http://192.168.1.1/iptv）。"
 msgstr "留空自动按路由器 LAN IP 拼接（如 http://192.168.1.1/iptv）。"
 
+msgid "HTTP 监听地址（--bind）"
+msgstr "HTTP 监听地址（--bind）"
+
+msgid "默认 0.0.0.0（允许局域网设备直连）；若仅通过本机 Nginx / Lucky 反代可改为 127.0.0.1。"
+msgstr "默认 0.0.0.0（允许局域网设备直连）；若仅通过本机 Nginx / Lucky 反代可改为 127.0.0.1。"
+
 msgid "HTTP 监听端口（--port）"
 msgstr "HTTP 监听端口（--port）"
+
+msgid "避免与 uhttpd 的 80/443 端口冲突。"
+msgstr "避免与 uhttpd 的 80/443 端口冲突。"
 
 msgid "每日定时更新时间（--schedule）"
 msgstr "每日定时更新时间（--schedule）"
@@ -231,8 +264,8 @@ msgstr "额外写入组播线路（--multicast）"
 msgid "额外拆分按台 EPG JSON（--split-epg）"
 msgstr "额外拆分按台 EPG JSON（--split-epg）"
 
-msgid "静态托管模式下强制开启（不受此开关控制）；仅服务模式按此开关生效。"
-msgstr "静态托管模式下强制开启（不受此开关控制）；仅服务模式按此开关生效。"
+msgid "默认关闭（静态模式仅生成 epg.xml / epg.xml.gz，省约 26 MB 与 2200+ 小文件）；仅定制客户端直读 /epg/<id>/<日期>.json 时开启。"
+msgstr "默认关闭（静态模式仅生成 epg.xml / epg.xml.gz，省约 26 MB 与 2200+ 小文件）；仅定制客户端直读 /epg/<id>/<日期>.json 时开启。"
 
 msgid "EPG 内存缓存天数（--epg-cache-days）"
 msgstr "EPG 内存缓存天数（--epg-cache-days）"

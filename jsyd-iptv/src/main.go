@@ -100,7 +100,7 @@ func runScheduler(ctx context.Context, cfg Config, state *ServerState) {
 				now := time.Now().In(tz8)
 				if !now.Before(nextT) {
 					logf("=== 定时更新（每 %s） ===", cfg.Interval)
-					if _, _, err := runOnce(cfg); err != nil {
+					if _, _, err := runOnce(ctx, cfg); err != nil {
 						logf("!! 更新失败：%v（旧版继续服务）", err)
 					} else {
 						state.Reload()
@@ -141,7 +141,7 @@ func runScheduler(ctx context.Context, cfg Config, state *ServerState) {
 					tag = "定时补跑"
 				}
 				logf("=== %s ===", tag)
-				if _, _, err := runOnce(cfg); err != nil {
+				if _, _, err := runOnce(ctx, cfg); err != nil {
 					logf("!! 更新失败：%v（旧版继续服务）", err)
 				} else {
 					state.Reload()
@@ -190,6 +190,7 @@ func main() {
 	cfg.Here = here
 
 	flag.StringVar(&cfg.Out, "out", filepath.Join(here, "www"), "输出目录")
+	flag.StringVar(&cfg.Bind, "bind", "0.0.0.0", "HTTP 监听地址（默认 0.0.0.0，仅本机反代可设为 127.0.0.1）")
 	flag.IntVar(&cfg.Port, "port", 12123, "HTTP 监听端口")
 	flag.StringVar(&cfg.City, "city", defaultCity, "本地组归属地市码（默认南通 320600）")
 	flag.StringVar(&cfg.BaseURL, "base-url", "", "对外访问前缀（如 http://192.168.1.1/iptv）")
@@ -218,6 +219,11 @@ func main() {
 	if err == nil {
 		cfg.Out = absOut
 	}
+	cfg.Out = filepath.Clean(cfg.Out)
+	if err := validateOutDir(cfg.Out); err != nil {
+		logf("!! 参数错误 --out=%q：%v", cfg.Out, err)
+		os.Exit(2)
+	}
 	baseData := here
 	if strings.TrimSpace(dataDir) != "" {
 		if absData, derr := filepath.Abs(strings.TrimSpace(dataDir)); derr == nil {
@@ -235,8 +241,11 @@ func main() {
 		os.Exit(1)
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	if cfg.TestCDN {
-		chs, _, err := collect(cfg.City, false)
+		chs, _, err := collectCtx(ctx, cfg.City, false)
 		if err != nil || len(chs) == 0 {
 			logf("!! 拉取频道失败：%v", err)
 			os.Exit(1)
@@ -265,7 +274,7 @@ func main() {
 	cfg.BaseURL = strings.TrimRight(cfg.BaseURL, "/")
 
 	if cfg.Once {
-		if _, _, err := runOnce(cfg); err != nil {
+		if _, _, err := runOnce(ctx, cfg); err != nil {
 			logf("!! 执行失败：%v", err)
 			os.Exit(1)
 		}
@@ -275,10 +284,14 @@ func main() {
 	state := NewServerState(cfg.Out, cfg.LogoDir, cfg.EPGCacheDays)
 	state.Reload()
 
-	addr := fmt.Sprintf("0.0.0.0:%d", cfg.Port)
+	bindHost := strings.TrimSpace(cfg.Bind)
+	if bindHost == "" {
+		bindHost = "0.0.0.0"
+	}
+	addr := net.JoinHostPort(bindHost, strconv.Itoa(cfg.Port))
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		logf("!! 端口 %d 绑定失败：%v", cfg.Port, err)
+		logf("!! 监听 %s 失败：%v", addr, err)
 		os.Exit(3)
 	}
 
@@ -288,9 +301,6 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
 	watchReloadSignal(ctx, func() {
 		logf("[重载] 收到 SIGHUP，刷新频道映射与 EPG 缓存")
 		state.Reload()
@@ -298,7 +308,7 @@ func main() {
 
 	if !cfg.ServeOnly {
 		go func() {
-			if _, _, err := runOnce(cfg); err != nil {
+			if _, _, err := runOnce(ctx, cfg); err != nil {
 				logf("!! 首次生成失败：%v", err)
 			}
 			state.Reload()

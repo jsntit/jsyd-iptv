@@ -3,7 +3,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=jsyd-iptv
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=8
+PKG_RELEASE:=9
 
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=jsntit
@@ -77,6 +77,9 @@ define Package/jsyd-iptv/install
 
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./files/jsyd-iptv.init $(1)/etc/init.d/jsyd-iptv
+
+	$(INSTALL_DIR) $(1)/etc/uci-defaults
+	$(INSTALL_BIN) ./files/jsyd-iptv.uci-defaults $(1)/etc/uci-defaults/99-jsyd-iptv
 endef
 
 define Package/jsyd-iptv/prerm

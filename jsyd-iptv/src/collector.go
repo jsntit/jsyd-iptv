@@ -45,9 +45,16 @@ var noRedirectClient = &http.Client{
 }
 
 func httpGet(rawURL string, timeout time.Duration, retries int) ([]byte, error) {
+	return httpGetCtx(context.Background(), rawURL, timeout, retries)
+}
+
+func httpGetCtx(parent context.Context, rawURL string, timeout time.Duration, retries int) ([]byte, error) {
 	var lastErr error
 	for i := 0; i <= retries; i++ {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		if err := parent.Err(); err != nil {
+			return nil, err
+		}
+		ctx, cancel := context.WithTimeout(parent, timeout)
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 		if err != nil {
 			cancel()
@@ -57,9 +64,16 @@ func httpGet(rawURL string, timeout time.Duration, retries int) ([]byte, error) 
 		resp, err := sharedHTTPClient.Do(req)
 		if err != nil {
 			cancel()
+			if parent.Err() != nil {
+				return nil, parent.Err()
+			}
 			lastErr = err
 			if i < retries {
-				time.Sleep(500 * time.Millisecond)
+				select {
+				case <-parent.Done():
+					return nil, parent.Err()
+				case <-time.After(500 * time.Millisecond):
+				}
 			}
 			continue
 		}
@@ -67,16 +81,27 @@ func httpGet(rawURL string, timeout time.Duration, retries int) ([]byte, error) 
 		_ = resp.Body.Close()
 		cancel()
 		if rerr != nil {
+			if parent.Err() != nil {
+				return nil, parent.Err()
+			}
 			lastErr = rerr
 			if i < retries {
-				time.Sleep(500 * time.Millisecond)
+				select {
+				case <-parent.Done():
+					return nil, parent.Err()
+				case <-time.After(500 * time.Millisecond):
+				}
 			}
 			continue
 		}
 		if resp.StatusCode >= 400 {
 			lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
 			if i < retries {
-				time.Sleep(500 * time.Millisecond)
+				select {
+				case <-parent.Done():
+					return nil, parent.Err()
+				case <-time.After(500 * time.Millisecond):
+				}
 			}
 			continue
 		}
@@ -276,10 +301,10 @@ func pickPoster(res *apiResolution) string {
 	return ""
 }
 
-func channelList(ab, assort string) ([]Channel, error) {
+func channelList(ctx context.Context, ab, assort string) ([]Channel, error) {
 	u := fmt.Sprintf("%s/lvps/channelList?assortId=%s&serviceChannelId=&isShowNewProgram=true&abilityString=%s&t=%d",
 		epgAPI, assort, ab, time.Now().UnixMilli())
-	b, err := httpGet(u, 20*time.Second, 1)
+	b, err := httpGetCtx(ctx, u, 20*time.Second, 1)
 	if err != nil {
 		return nil, err
 	}
@@ -319,9 +344,9 @@ func channelList(ab, assort string) ([]Channel, error) {
 	return out, nil
 }
 
-func fetchGroups(ab string) []groupDef {
+func fetchGroups(ctx context.Context, ab string) []groupDef {
 	u := fmt.Sprintf("%s/lvps/getOpenNewAssortment?serviceChannelId=&abilityString=%s", epgAPI, ab)
-	b, err := httpGet(u, 20*time.Second, 1)
+	b, err := httpGetCtx(ctx, u, 20*time.Second, 1)
 	if err != nil {
 		logf("      分组接口失败(%v)，用内置表", err)
 		return defaultGroups
@@ -386,16 +411,16 @@ func extraChannels(seen map[string]bool) []Channel {
 	return out
 }
 
-func collect(homeCity string, extra bool) ([]Channel, map[string]int, error) {
+func collectCtx(ctx context.Context, homeCity string, extra bool) ([]Channel, map[string]int, error) {
 	ab := ability(provinceCode, 0)
 	logf("[1/6] 拉全省频道表 ...")
-	base, err := channelList(ab, assortAll)
+	base, err := channelList(ctx, ab, assortAll)
 	if err != nil {
 		return nil, nil, err
 	}
 	logf("      频道 %d 台", len(base))
 
-	gs := fetchGroups(ab)
+	gs := fetchGroups(ctx, ab)
 	gnames := make([]string, 0, len(gs))
 	for _, g := range gs {
 		gnames = append(gnames, g.Name)
@@ -416,7 +441,7 @@ func collect(homeCity string, extra bool) ([]Channel, map[string]int, error) {
 			go func(i int, gd groupDef) {
 				defer wg.Done()
 				defer func() { <-sem }()
-				sub, err := channelList(ab, gd.ID)
+				sub, err := channelList(ctx, ab, gd.ID)
 				if err != nil {
 					logf("      分组 %s(%s) 失败: %v", gd.Name, gd.ID, err)
 					return
@@ -425,6 +450,9 @@ func collect(homeCity string, extra bool) ([]Channel, map[string]int, error) {
 			}(idx, g)
 		}
 		wg.Wait()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
 	}
 	member := make(map[string][]string)
 	for idx, g := range gs {
@@ -448,11 +476,14 @@ func collect(homeCity string, extra bool) ([]Channel, map[string]int, error) {
 				defer wg.Done()
 				defer func() { <-sem }()
 				for lvl := 0; lvl <= 1; lvl++ {
-					lst, err := channelList(ability(c.Code, lvl), assortLocal)
+					lst, err := channelList(ctx, ability(c.Code, lvl), assortLocal)
 					if err == nil {
 						mu.Lock()
 						cityLists[c.Code] = lst
 						mu.Unlock()
+						return
+					}
+					if ctx.Err() != nil {
 						return
 					}
 					if lvl == 1 {
@@ -462,6 +493,9 @@ func collect(homeCity string, extra bool) ([]Channel, map[string]int, error) {
 			}(ct)
 		}
 		wg.Wait()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
 	}
 
 	// 计算 13 市共有（省级台）
@@ -648,7 +682,7 @@ type apiProgramResp struct {
 	} `json:"content"`
 }
 
-func fetchPrograms(chs []Channel) ([]Program, int) {
+func fetchProgramsCtx(ctx context.Context, chs []Channel) ([]Program, int) {
 	now := time.Now().In(tz8)
 	s0 := now.AddDate(0, 0, -(epgSpan - 2)).Format("20060102")
 	e0 := now.AddDate(0, 0, 1).Format("20060102")
@@ -673,6 +707,9 @@ func fetchPrograms(chs []Channel) ([]Program, int) {
 		go func() {
 			defer wg.Done()
 			for j := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
 				dist := j.ch.City
 				if dist == "" {
 					dist = provinceCode
@@ -680,7 +717,7 @@ func fetchPrograms(chs []Channel) ([]Program, int) {
 				ab := ability(dist, 0)
 				u := fmt.Sprintf("%s/lvps/getAllProgramlist?startDate=%s&endDate=%s&pos=fullplayer&allDay=true&uuid=%s&channelType=&relatedId=&copyrightTip=&serviceChannelId=&abilityString=%s&t=%d",
 					epgAPI, s0, e0, url.QueryEscape(j.ch.UUID), ab, time.Now().UnixMilli())
-				b, err := httpGet(u, 25*time.Second, 1)
+				b, err := httpGetCtx(ctx, u, 25*time.Second, 1)
 				if err != nil {
 					atomic.AddInt32(&fail, 1)
 				} else {
@@ -736,7 +773,7 @@ func fetchPrograms(chs []Channel) ([]Program, int) {
 
 // ---------- 3. 台标本地化 ----------
 
-func localizeLogos(chs []Channel, logoDir string) int {
+func localizeLogosCtx(ctx context.Context, chs []Channel, logoDir string) int {
 	_ = os.MkdirAll(logoDir, 0o755)
 	jobs := make(chan int, len(chs))
 	for i := range chs {
@@ -754,6 +791,9 @@ func localizeLogos(chs []Channel, logoDir string) int {
 		go func() {
 			defer wg.Done()
 			for idx := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
 				u := chs[idx].LogoRemote
 				if u == "" {
 					continue
@@ -773,7 +813,7 @@ func localizeLogos(chs []Channel, logoDir string) int {
 					need = false
 				}
 				if need {
-					data, err := httpGet(u, 12*time.Second, 1)
+					data, err := httpGetCtx(ctx, u, 12*time.Second, 1)
 					if err != nil || len(data) < 300 {
 						continue
 					}
