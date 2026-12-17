@@ -13,7 +13,7 @@
 
 - **默认关闭自动更新 / 服务（`enabled=0`）**：新安装后不会擅自写入 cron 或拉起常驻进程，可先在 LuCI 页面按需点「立即生成 / 更新」验证后再勾选开启自动定时或常驻服务。
 - **默认静态精简模式（`--static`）**：直接输出到 `/www/iptv`，复用路由器自带 `uhttpd` 提供 `http://<路由器IP>/iptv/fongmi.m3u` 等地址，**零常驻内存**；未开 `--split-epg` 时仅产出 `epg.xml` / `epg.xml.gz`，跳过 `epg/day/*.json` 进一步减少闪存占用与每日擦写。
-- **支持切换内置 HTTP 服务模式**：按需在页面切换为 `server` 模式（`procd` 守护进程常驻 + `GOMEMLIMIT=32MiB` 内存约束 + 可选 `--bind` 监听地址），支持 `/epg.php`、`/diyp.php` 与 `/gitv_live/*.m3u8` DIYP 回看中转。
+- **支持切换内置 HTTP 服务模式**：按需在页面切换为 `server` 模式（`procd` 守护进程常驻 + `GOMEMLIMIT=32MiB` 内存约束 + 默认自动绑定路由器内网 LAN IP 不暴露 WAN 口），支持 `/epg.php`、`/diyp.php` 与 `/gitv_live/*.m3u8` DIYP 回看中转。
 - **零外部命令依赖**：LuCI 与封装脚本全程纯 `/proc` 探测进程状态，不再依赖 `pgrep`，兼容各类精简版 OpenWrt / ImmortalWrt 固件。
 - **持久化缓存目录**：`data_dir` 默认放在 overlay 上的 `/usr/lib/jsyd-iptv`（避免 `/var` 指向 tmpfs 重启丢失 `cdn.txt` 测速结果与台标缓存）。
 - **开箱即用简体中文界面**：LuCI 页面、菜单、按钮与提示默认全中文展示，同时提供标准 `luci-i18n-jsyd-iptv-zh-cn` 语言包，安装后自动清理 LuCI 缓存并重载 `rpcd`。

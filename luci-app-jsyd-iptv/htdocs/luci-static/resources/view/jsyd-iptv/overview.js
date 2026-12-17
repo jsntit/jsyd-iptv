@@ -529,9 +529,9 @@ return view.extend({
 		o.placeholder = 'http://192.168.1.1/iptv';
 
 		o = s.option(form.Value, 'bind', _('HTTP 监听地址（--bind）'),
-			_('默认 0.0.0.0（允许局域网设备直连）；若仅通过本机 Nginx / Lucky 反代可改为 127.0.0.1。'));
+			_('留空自动绑定路由器内网 LAN IP（不暴露 WAN 口，推荐）；多网段全接口监听可手动填 0.0.0.0。'));
 		o.datatype = 'ipaddr';
-		o.default = '0.0.0.0';
+		o.placeholder = _('留空自动绑定路由器 LAN IP');
 		o.depends('mode', 'server');
 
 		o = s.option(form.Value, 'port', _('HTTP 监听端口（--port）'),

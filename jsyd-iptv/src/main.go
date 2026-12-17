@@ -190,7 +190,7 @@ func main() {
 	cfg.Here = here
 
 	flag.StringVar(&cfg.Out, "out", filepath.Join(here, "www"), "输出目录")
-	flag.StringVar(&cfg.Bind, "bind", "0.0.0.0", "HTTP 监听地址（默认 0.0.0.0，仅本机反代可设为 127.0.0.1）")
+	flag.StringVar(&cfg.Bind, "bind", "auto", "HTTP 监听地址（默认 auto 自动绑定内网 LAN IP，不监听 WAN；全接口可设为 0.0.0.0）")
 	flag.IntVar(&cfg.Port, "port", 12123, "HTTP 监听端口")
 	flag.StringVar(&cfg.City, "city", defaultCity, "本地组归属地市码（默认南通 320600）")
 	flag.StringVar(&cfg.BaseURL, "base-url", "", "对外访问前缀（如 http://192.168.1.1/iptv）")
@@ -284,16 +284,14 @@ func main() {
 	state := NewServerState(cfg.Out, cfg.LogoDir, cfg.EPGCacheDays)
 	state.Reload()
 
-	bindHost := strings.TrimSpace(cfg.Bind)
-	if bindHost == "" {
-		bindHost = "0.0.0.0"
-	}
+	bindHost := resolveBindHost(cfg.Bind)
 	addr := net.JoinHostPort(bindHost, strconv.Itoa(cfg.Port))
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		logf("!! 监听 %s 失败：%v", addr, err)
 		os.Exit(3)
 	}
+	logf("[服务] HTTP 监听 http://%s", addr)
 
 	srv := &http.Server{
 		Handler:           state,

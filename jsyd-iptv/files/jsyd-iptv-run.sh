@@ -19,7 +19,7 @@ config_get CITY main city "320600"
 config_get OUT_DIR main out_dir "/www/iptv"
 config_get DATA_DIR main data_dir "/usr/lib/jsyd-iptv"
 config_get BASE_URL main base_url ""
-config_get BIND main bind "0.0.0.0"
+config_get BIND main bind ""
 config_get PORT main port "12123"
 config_get SCHEDULE main schedule "03:30"
 config_get EXTRA main extra "0"
@@ -206,8 +206,12 @@ case "$ACTION" in
 		exit "$RC"
 		;;
 	serve)
+		EFF_BIND="$BIND"
+		if [ -z "$EFF_BIND" ] || [ "$EFF_BIND" = "auto" ]; then
+			EFF_BIND="$(detect_lan_ip)"
+		fi
 		set -- --out "$OUT_DIR" --data-dir "$DATA_DIR" --city "$CITY" --base-url "$EFF_BASE_URL" \
-			--bind "$BIND" --port "$PORT" --epg-cache-days "$EPG_CACHE_DAYS"
+			--bind "$EFF_BIND" --port "$PORT" --epg-cache-days "$EPG_CACHE_DAYS"
 		[ -n "$SCHEDULE" ] && set -- "$@" --schedule "$SCHEDULE"
 		[ "$EXTRA" = "1" ] && set -- "$@" --extra
 		[ "$MULTICAST" = "1" ] && set -- "$@" --multicast

@@ -57,6 +57,22 @@ func TestScheduleParsing(t *testing.T) {
 	}
 }
 
+func TestResolveBindHost(t *testing.T) {
+	if got := resolveBindHost("0.0.0.0"); got != "0.0.0.0" {
+		t.Fatalf("explicit 0.0.0.0 got %q", got)
+	}
+	if got := resolveBindHost("192.168.1.1"); got != "192.168.1.1" {
+		t.Fatalf("explicit LAN IP got %q", got)
+	}
+	autoIP := resolveBindHost("auto")
+	if autoIP == "" || autoIP == "0.0.0.0" {
+		t.Fatalf("auto bind should resolve to concrete local IP, got %q", autoIP)
+	}
+	if emptyIP := resolveBindHost(""); emptyIP != autoIP {
+		t.Fatalf("empty bind %q != auto bind %q", emptyIP, autoIP)
+	}
+}
+
 func TestValidateOutDir(t *testing.T) {
 	for _, bad := range []string{"", ".", "/", "/www", "/etc", "/tmp", "/usr"} {
 		if err := validateOutDir(bad); err == nil {

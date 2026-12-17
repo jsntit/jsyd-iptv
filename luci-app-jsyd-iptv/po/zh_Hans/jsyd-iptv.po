@@ -240,8 +240,11 @@ msgstr "留空自动按路由器 LAN IP 拼接（如 http://192.168.1.1/iptv）�
 msgid "HTTP 监听地址（--bind）"
 msgstr "HTTP 监听地址（--bind）"
 
-msgid "默认 0.0.0.0（允许局域网设备直连）；若仅通过本机 Nginx / Lucky 反代可改为 127.0.0.1。"
-msgstr "默认 0.0.0.0（允许局域网设备直连）；若仅通过本机 Nginx / Lucky 反代可改为 127.0.0.1。"
+msgid "留空自动绑定路由器内网 LAN IP（不暴露 WAN 口，推荐）；多网段全接口监听可手动填 0.0.0.0。"
+msgstr "留空自动绑定路由器内网 LAN IP（不暴露 WAN 口，推荐）；多网段全接口监听可手动填 0.0.0.0。"
+
+msgid "留空自动绑定路由器 LAN IP"
+msgstr "留空自动绑定路由器 LAN IP"
 
 msgid "HTTP 监听端口（--port）"
 msgstr "HTTP 监听端口（--port）"

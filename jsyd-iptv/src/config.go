@@ -314,6 +314,40 @@ func xmlEscape(s string) string {
 	return b.String()
 }
 
+// localBindIP 优先读取 OpenWrt 的 br-lan 内网 IPv4（避免主路由上 lanIP() 取到 WAN 口地址），
+// 非 OpenWrt 环境回退到 lanIP()。
+func localBindIP() string {
+	for _, ifName := range []string{"br-lan", "lan"} {
+		if iface, err := net.InterfaceByName(ifName); err == nil {
+			if addrs, err2 := iface.Addrs(); err2 == nil {
+				for _, a := range addrs {
+					var ip net.IP
+					switch v := a.(type) {
+					case *net.IPNet:
+						ip = v.IP
+					case *net.IPAddr:
+						ip = v.IP
+					}
+					if ip != nil {
+						if ip4 := ip.To4(); ip4 != nil && !ip4.IsLoopback() {
+							return ip4.String()
+						}
+					}
+				}
+			}
+		}
+	}
+	return lanIP()
+}
+
+func resolveBindHost(bind string) string {
+	b := strings.TrimSpace(bind)
+	if b == "" || strings.EqualFold(b, "auto") {
+		return localBindIP()
+	}
+	return b
+}
+
 func lanIP() string {
 	for _, target := range []string{"223.110.247.216:6610", "8.8.8.8:53"} {
 		conn, err := net.DialTimeout("udp", target, 2*time.Second)

@@ -103,4 +103,5 @@ stop_service() {
 
 service_triggers() {
 	procd_add_reload_trigger "jsyd-iptv"
+	procd_add_reload_interface_trigger "lan"
 }

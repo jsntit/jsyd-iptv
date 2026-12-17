@@ -43,7 +43,7 @@ function loadConfig() {
 		out_dir:  normalizeDir(u.get('jsyd-iptv', 'main', 'out_dir'), '/www/iptv'),
 		data_dir: normalizeDir(u.get('jsyd-iptv', 'main', 'data_dir'), '/usr/lib/jsyd-iptv'),
 		base_url: trim(u.get('jsyd-iptv', 'main', 'base_url') || ''),
-		bind:     trim(u.get('jsyd-iptv', 'main', 'bind') || '') || '0.0.0.0',
+		bind:     trim(u.get('jsyd-iptv', 'main', 'bind') || ''),
 		port:     u.get('jsyd-iptv', 'main', 'port') || '12123',
 		schedule: u.get('jsyd-iptv', 'main', 'schedule') || '03:30'
 	};
@@ -208,6 +208,7 @@ const methods = {
 		let genState = detectGenerating(cfg.out_dir);
 		let srv = isDaemonRunning();
 		let binOk = fs.stat('/usr/bin/jsyd-iptv') != null;
+		let effBind = (length(cfg.bind) > 0 && cfg.bind != 'auto') ? cfg.bind : detectLanIp();
 		return {
 			bin_exists: binOk,
 			generating: genState.active,
@@ -217,7 +218,7 @@ const methods = {
 			enabled: cfg.enabled == '1',
 			city: cfg.city,
 			out_dir: cfg.out_dir,
-			bind: cfg.bind,
+			bind: effBind,
 			port: cfg.port,
 			schedule: cfg.schedule,
 			base_url: baseUrl,
