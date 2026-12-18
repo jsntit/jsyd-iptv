@@ -10,7 +10,7 @@
 		},
 		"write": {
 			"ubus": {
-				"luci.jsyd_iptv": [ "generate", "stop" ]
+				"luci.jsyd_iptv": [ "generate", "stop", "restart_service", "clear_cache" ]
 			},
 			"uci": [ "jsyd-iptv" ]
 		}

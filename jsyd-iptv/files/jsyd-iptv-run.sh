@@ -25,6 +25,7 @@ config_get SCHEDULE main schedule "03:30"
 config_get EXTRA main extra "0"
 config_get MULTICAST main multicast "0"
 config_get SPLIT_EPG main split_epg "0"
+config_get EPG_GZIP main epg_gzip "0"
 config_get EPG_CACHE_DAYS main epg_cache_days "2"
 
 # 规范化尾斜杠
@@ -196,6 +197,7 @@ case "$ACTION" in
 			[ "$EXTRA" = "1" ] && set -- "$@" --extra
 			[ "$MULTICAST" = "1" ] && set -- "$@" --multicast
 			[ "$SPLIT_EPG" = "1" ] && set -- "$@" --split-epg
+			[ "$EPG_GZIP" = "1" ] && set -- "$@" --epg-gzip
 			GOMEMLIMIT="32MiB" GOGC="40" $NICE_CMD "$BIN" "$@" >> "$LOG_FILE" 2>&1
 			RC=$?
 			if [ "$RC" -eq 0 ] && [ "$MODE" = "server" ]; then
@@ -216,6 +218,7 @@ case "$ACTION" in
 		[ "$EXTRA" = "1" ] && set -- "$@" --extra
 		[ "$MULTICAST" = "1" ] && set -- "$@" --multicast
 		[ "$SPLIT_EPG" = "1" ] && set -- "$@" --split-epg
+		[ "$EPG_GZIP" = "1" ] && set -- "$@" --epg-gzip
 		exec "$BIN" "$@"
 		;;
 	*)

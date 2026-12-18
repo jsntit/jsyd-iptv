@@ -21,10 +21,12 @@
 ## 磁盘空间与版本同源说明（安装前必读）
 
 > [!WARNING]
-> **1. `--static` 模式磁盘占用提醒**
-> `r9` 起 `--static` 精简模式（默认关闭 `--split-epg`）跳过 `epg/day/*.json` 与 2200+ 按台拆分 EPG JSON，`/www/iptv` 仅占用约 **10 MB**（含 `epg.xml`、`epg.xml.gz`、M3U/JSON 与本地台标）；若显式开启 `--split-epg` 则增至约 **37 MB**。
-> - **禁止将 `out_dir` 设为 `/www` 或系统根目录**（程序与界面均已强制拦截，请使用独立子目录如 `/www/iptv`）。
-> - **小闪存或追求零 Flash 磨损的设备**，可将 `out_dir` 指向外挂存储或 `/tmp/iptv`（再软链到 `/www/iptv`），或改用 **内置 HTTP 服务模式（`server`）**。
+> **1. `--static` 模式磁盘占用与零闪存磨损模式**
+> - 默认静态精简模式（关闭 `--split-epg`）跳过 `epg/day/*.json` 与 2200+ 按台拆分 JSON，`/www/iptv` 仅占约 **10 MB**；
+> - 若勾选 **`仅保留 gzip 节目单（--epg-gzip）`**，会跳过 8 MB 明文 `epg.xml` 并直接指向 `epg.xml.gz`（FongMi / TVBox / 影视仓 / TiviMate / Kodi 原生支持），总占用可进一步压至约 **2.5 MB**；
+> - 若显式开启 `--split-epg` 则增至约 **37 MB**；
+> - **禁止将 `out_dir` 设为 `/www` 或系统根目录**（程序与界面均已强制拦截，请使用独立子目录如 `/www/iptv`）；
+> - **零 Flash 磨损模式**：将 `out_dir` 设为 `/tmp/iptv`（tmpfs）并启用自动更新后，路由器开机时 `jsyd-iptv` 会自动维护 `/www/iptv -> /tmp/iptv` 软链并在 15 秒后自动补生成一次。
 
 > [!IMPORTANT]
 > **2. 版本同源说明**

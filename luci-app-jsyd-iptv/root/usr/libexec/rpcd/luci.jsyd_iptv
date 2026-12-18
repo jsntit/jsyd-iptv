@@ -150,6 +150,26 @@ function readMeta(outDir) {
 	}
 }
 
+function dirSizeBytes(dir, depth) {
+	if (!dir || depth > 3)
+		return 0;
+	let entries = fs.lsdir(dir);
+	if (!entries)
+		return 0;
+	let total = 0;
+	for (let name in entries) {
+		let full = dir + '/' + name;
+		let st = fs.lstat(full);
+		if (!st)
+			continue;
+		if (st.type == 'file')
+			total += (st.size || 0);
+		else if (st.type == 'directory')
+			total += dirSizeBytes(full, depth + 1);
+	}
+	return total;
+}
+
 function readTailLines(path, maxLines, maxBytes) {
 	let st = fs.stat(path);
 	if (!st) return { exists: false, content: '', total_bytes: 0, truncated: false };
@@ -209,6 +229,9 @@ const methods = {
 		let srv = isDaemonRunning();
 		let binOk = fs.stat('/usr/bin/jsyd-iptv') != null;
 		let effBind = (length(cfg.bind) > 0 && cfg.bind != 'auto') ? cfg.bind : detectLanIp();
+		let outBytes = dirSizeBytes(cfg.out_dir, 0);
+		let dataBytes = (cfg.data_dir == cfg.out_dir) ? 0 : dirSizeBytes(cfg.data_dir, 0);
+		let cdnCacheExists = fs.stat(cfg.data_dir + '/cdn.txt') != null;
 		return {
 			bin_exists: binOk,
 			generating: genState.active,
@@ -218,6 +241,10 @@ const methods = {
 			enabled: cfg.enabled == '1',
 			city: cfg.city,
 			out_dir: cfg.out_dir,
+			data_dir: cfg.data_dir,
+			out_dir_bytes: outBytes,
+			data_dir_bytes: dataBytes,
+			cdn_cache_exists: cdnCacheExists,
 			bind: effBind,
 			port: cfg.port,
 			schedule: cfg.schedule,
@@ -245,6 +272,20 @@ const methods = {
 	stop: function() {
 		system(['/usr/libexec/jsyd-iptv-run', 'stop']);
 		return { stopped: true };
+	},
+
+	restart_service: function() {
+		system(['/etc/init.d/jsyd-iptv', 'restart']);
+		return { restarted: true };
+	},
+
+	clear_cache: function() {
+		let cfg = loadConfig();
+		let cdnFile = cfg.data_dir + '/cdn.txt';
+		let existed = fs.stat(cdnFile) != null;
+		if (existed)
+			fs.unlink(cdnFile);
+		return { cleared: true, existed: existed };
 	},
 
 	list_files: function() {
@@ -303,6 +344,8 @@ if (ARGV[0] == 'list') {
 		status: {},
 		generate: { action: 'str' },
 		stop: {},
+		restart_service: {},
+		clear_cache: {},
 		list_files: {},
 		preview_file: { name: 'str', lines: 200 },
 		log: { lines: 150 }

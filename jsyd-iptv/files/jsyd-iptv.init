@@ -68,11 +68,14 @@ setup_cron() {
 }
 
 start_service() {
-	local enabled mode schedule
+	local enabled mode schedule out_dir
 	config_load jsyd-iptv
 	config_get_bool enabled main enabled 0
 	config_get mode main mode "static"
 	config_get schedule main schedule "03:30"
+	config_get out_dir main out_dir "/www/iptv"
+	out_dir="${out_dir%/}"
+	[ -n "$out_dir" ] || out_dir="/www/iptv"
 
 	if [ "$enabled" -ne 1 ]; then
 		clear_cron
@@ -83,6 +86,20 @@ start_service() {
 	if [ "$mode" = "static" ]; then
 		# 静态托管模式：零常驻内存，直接由 uhttpd 托管输出目录，通过 cron 定时刷新
 		setup_cron "$schedule"
+		# 若输出目录指向 /tmp/...（零闪存磨损模式），自动维护 /www/iptv 软链（不覆盖已有非软链目录）
+		case "$out_dir" in
+			/tmp/*)
+				mkdir -p "$out_dir"
+				if [ ! -e /www/iptv ] && [ ! -L /www/iptv ]; then
+					ln -s "$out_dir" /www/iptv
+				fi
+				;;
+		esac
+		# 若开启自动更新且重启后输出文件缺失（如 /tmp 被清空），延迟 15 秒等网络就绪后后台自动补生成一次
+		if [ ! -f "${out_dir}/fongmi.m3u" ]; then
+			logger -t jsyd-iptv "static output missing in ${out_dir}, scheduled boot generation in 15s"
+			( sleep 15; /usr/libexec/jsyd-iptv-run once >/dev/null 2>&1 ) </dev/null >/dev/null 2>&1 &
+		fi
 		return 0
 	fi
 

@@ -199,6 +199,7 @@ func main() {
 	flag.BoolVar(&cfg.Extra, "extra", false, "纳入 25 个额外轮播频道（实测可播才保留）")
 	flag.BoolVar(&cfg.Multicast, "multicast", false, "额外写入组播线路")
 	flag.BoolVar(&cfg.SplitEPG, "split-epg", false, "额外落盘 epg/<id>/<日期>.json")
+	flag.BoolVar(&cfg.EPGGzip, "epg-gzip", false, "仅生成 epg.xml.gz 并将播放列表 EPG 指向 .xml.gz（省约 8 MB 闪存，FongMi/TVBox/TiviMate 原生支持）")
 	flag.BoolVar(&cfg.Static, "static", false, "静态托管模式（适配 uhttpd/Nginx）：替换动态路由并落盘台标（按台 EPG 需另开 --split-epg）")
 	flag.BoolVar(&cfg.TestCDN, "test-cdn", false, "仅测速 CDN 池并打印")
 	flag.IntVar(&cfg.EPGCacheDays, "epg-cache-days", 2, "服务端 EPG 内存 LRU 缓存天数（0=纯读盘，2=低内存默认，8=全量缓存）")
@@ -250,7 +251,7 @@ func main() {
 			logf("!! 拉取频道失败：%v", err)
 			os.Exit(1)
 		}
-		if _, err := rankCDN(chs[0], cfg.CDNMark); err != nil {
+		if _, err := rankCDNCtx(ctx, chs[0], cfg.CDNMark); err != nil {
 			logf("!! CDN 测速失败：%v", err)
 			os.Exit(1)
 		}

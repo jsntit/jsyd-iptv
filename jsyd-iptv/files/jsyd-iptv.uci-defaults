@@ -36,6 +36,7 @@ ensure_uci_default schedule       '03:30'
 ensure_uci_default extra          '0'
 ensure_uci_default multicast      '0'
 ensure_uci_default split_epg      '0'
+ensure_uci_default epg_gzip       '0'
 ensure_uci_default epg_cache_days '2'
 
 if [ "$UCI_DIRTY" = "1" ]; then

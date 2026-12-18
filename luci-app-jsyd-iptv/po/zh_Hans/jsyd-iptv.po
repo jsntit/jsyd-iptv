@@ -30,6 +30,12 @@ msgstr "正在测速..."
 msgid "停止任务"
 msgstr "停止任务"
 
+msgid "重启服务"
+msgstr "重启服务"
+
+msgid "清除 CDN 缓存"
+msgstr "清除 CDN 缓存"
+
 msgid "刷新"
 msgstr "刷新"
 
@@ -44,6 +50,12 @@ msgstr "对外访问前缀"
 
 msgid "输出目录"
 msgstr "输出目录"
+
+msgid "磁盘占用"
+msgstr "磁盘占用"
+
+msgid "缓存目录"
+msgstr "缓存目录"
 
 msgid "生成概览"
 msgstr "生成概览"
@@ -192,6 +204,18 @@ msgstr "启动任务失败"
 msgid "已发送停止信号，任务将在数秒内退出并释放锁。"
 msgstr "已发送停止信号，任务将在数秒内退出并释放锁。"
 
+msgid "已重载 / 重启 jsyd-iptv 服务。"
+msgstr "已重载 / 重启 jsyd-iptv 服务。"
+
+msgid "确认清除 CDN 测速缓存（cdn.txt）？下次生成时将自动重新测速优选 CDN。"
+msgstr "确认清除 CDN 测速缓存（cdn.txt）？下次生成时将自动重新测速优选 CDN。"
+
+msgid "已清除 CDN 测速缓存，下次生成将重新测速。"
+msgstr "已清除 CDN 测速缓存，下次生成将重新测速。"
+
+msgid "当前无 CDN 测速缓存文件。"
+msgstr "当前无 CDN 测速缓存文件。"
+
 msgid "参数配置"
 msgstr "参数配置"
 
@@ -219,8 +243,8 @@ msgstr "本地组归属地市（--city）"
 msgid "输出目录（--out）"
 msgstr "输出目录（--out）"
 
-msgid "必须为独立子目录（禁止填 /www 或系统根目录）。静态精简模式默认 /www/iptv 约占 10 MB；小闪存设备可指向外挂存储或 /tmp/iptv（再软链至 /www/iptv 实现零闪存磨损）。"
-msgstr "必须为独立子目录（禁止填 /www 或系统根目录）。静态精简模式默认 /www/iptv 约占 10 MB；小闪存设备可指向外挂存储或 /tmp/iptv（再软链至 /www/iptv 实现零闪存磨损）。"
+msgid "必须为独立子目录（禁止填 /www 或系统根目录）。静态精简模式约占 10 MB（开启下方 --epg-gzip 后仅约 2.5 MB）；设为 /tmp/iptv 可实现零闪存磨损（启用自动更新时重启会自动软链并补生成）。"
+msgstr "必须为独立子目录（禁止填 /www 或系统根目录）。静态精简模式约占 10 MB（开启下方 --epg-gzip 后仅约 2.5 MB）；设为 /tmp/iptv 可实现零闪存磨损（启用自动更新时重启会自动软链并补生成）。"
 
 msgid "请输入绝对路径（例如 /www/iptv）"
 msgstr "请输入绝对路径（例如 /www/iptv）"
@@ -269,6 +293,12 @@ msgstr "额外拆分按台 EPG JSON（--split-epg）"
 
 msgid "默认关闭（静态模式仅生成 epg.xml / epg.xml.gz，省约 26 MB 与 2200+ 小文件）；仅定制客户端直读 /epg/<id>/<日期>.json 时开启。"
 msgstr "默认关闭（静态模式仅生成 epg.xml / epg.xml.gz，省约 26 MB 与 2200+ 小文件）；仅定制客户端直读 /epg/<id>/<日期>.json 时开启。"
+
+msgid "仅保留 gzip 节目单（--epg-gzip）"
+msgstr "仅保留 gzip 节目单（--epg-gzip）"
+
+msgid "跳过落盘约 8 MB 的明文 epg.xml，将 M3U/JSON 的节目单地址直接指向 epg.xml.gz（总占用降至约 2.5 MB，FongMi / TVBox / 影视仓 / TiviMate / Kodi 原生支持）。"
+msgstr "跳过落盘约 8 MB 的明文 epg.xml，将 M3U/JSON 的节目单地址直接指向 epg.xml.gz（总占用降至约 2.5 MB，FongMi / TVBox / 影视仓 / TiviMate / Kodi 原生支持）。"
 
 msgid "EPG 内存缓存天数（--epg-cache-days）"
 msgstr "EPG 内存缓存天数（--epg-cache-days）"

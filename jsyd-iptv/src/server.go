@@ -2,21 +2,29 @@ package main
 
 import (
 	"bufio"
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 type epgDayCacheEntry struct {
-	day      string
+	day          string
+	channels     map[string][]EPGRow
+	lastUsedNano atomic.Int64
+}
+
+type epgLoadCall struct {
+	wg       sync.WaitGroup
 	channels map[string][]EPGRow
-	lastUsed time.Time
 }
 
 type ServerState struct {
@@ -25,8 +33,30 @@ type ServerState struct {
 	logoDir      string
 	epgCacheDays int
 	name2id      map[string]string
+	normName2ID  map[string]string
 	liveMap      map[string]LiveTarget
 	epgLRU       map[string]*epgDayCacheEntry
+
+	loadMu     sync.Mutex
+	dayLoading map[string]*epgLoadCall
+}
+
+func normalizeChannelName(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch r {
+		case ' ', '\t', '-', '_', '－', '—', '\u3000':
+			continue
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 func NewServerState(outDir, logoDir string, epgCacheDays int) *ServerState {
@@ -35,13 +65,16 @@ func NewServerState(outDir, logoDir string, epgCacheDays int) *ServerState {
 		logoDir:      logoDir,
 		epgCacheDays: epgCacheDays,
 		name2id:      make(map[string]string),
+		normName2ID:  make(map[string]string),
 		liveMap:      make(map[string]LiveTarget),
 		epgLRU:       make(map[string]*epgDayCacheEntry),
+		dayLoading:   make(map[string]*epgLoadCall),
 	}
 }
 
 func (s *ServerState) Reload() {
 	newName2ID := make(map[string]string)
+	newNorm2ID := make(map[string]string)
 	newLiveMap := make(map[string]LiveTarget)
 
 	p := filepath.Join(s.outDir, "fongmi.m3u")
@@ -58,6 +91,11 @@ func (s *ServerState) Reload() {
 					if nm != "" {
 						if _, exists := newName2ID[nm]; !exists {
 							newName2ID[nm] = m[1]
+						}
+						if norm := normalizeChannelName(nm); norm != "" {
+							if _, exists := newNorm2ID[norm]; !exists {
+								newNorm2ID[norm] = m[1]
+							}
 						}
 					}
 				}
@@ -76,6 +114,7 @@ func (s *ServerState) Reload() {
 
 	s.mu.Lock()
 	s.name2id = newName2ID
+	s.normName2ID = newNorm2ID
 	s.liveMap = newLiveMap
 	s.epgLRU = make(map[string]*epgDayCacheEntry)
 	s.mu.Unlock()
@@ -84,6 +123,11 @@ func (s *ServerState) Reload() {
 func (s *ServerState) lookupUID(ch string) string {
 	s.mu.RLock()
 	uid, ok := s.name2id[ch]
+	if !ok || uid == "" {
+		if norm := normalizeChannelName(ch); norm != "" {
+			uid, ok = s.normName2ID[norm]
+		}
+	}
 	s.mu.RUnlock()
 	if ok && uid != "" {
 		return uid
@@ -98,16 +142,45 @@ func (s *ServerState) lookupLive(code string) (LiveTarget, bool) {
 	return t, ok
 }
 
-// loadEPGDay 按需从 epg/day/<day>.json 加载并维护低内存 LRU 缓存（默认最多缓存 2 天）
+// loadEPGDay 按需从 epg/day/<day>.json 加载并维护低内存 LRU 缓存（内置单飞合并防并发重复读盘，命中路径零写锁）
 func (s *ServerState) loadEPGDay(day string) map[string][]EPGRow {
 	if s.epgCacheDays > 0 {
 		s.mu.RLock()
 		ent, ok := s.epgLRU[day]
 		s.mu.RUnlock()
 		if ok {
-			s.mu.Lock()
-			ent.lastUsed = time.Now()
-			s.mu.Unlock()
+			ent.lastUsedNano.Store(time.Now().UnixNano())
+			return ent.channels
+		}
+	}
+
+	// 单飞合并：同一天冷缓存并发请求共享一次读盘与 JSON 反序列化
+	s.loadMu.Lock()
+	if call, inflight := s.dayLoading[day]; inflight {
+		s.loadMu.Unlock()
+		call.wg.Wait()
+		return call.channels
+	}
+	call := &epgLoadCall{}
+	call.wg.Add(1)
+	s.dayLoading[day] = call
+	s.loadMu.Unlock()
+
+	defer func() {
+		call.wg.Done()
+		s.loadMu.Lock()
+		delete(s.dayLoading, day)
+		s.loadMu.Unlock()
+	}()
+
+	// 二次检查，避免刚释放前一批加载后再次读盘
+	if s.epgCacheDays > 0 {
+		s.mu.RLock()
+		ent, ok := s.epgLRU[day]
+		s.mu.RUnlock()
+		if ok {
+			ent.lastUsedNano.Store(time.Now().UnixNano())
+			call.channels = ent.channels
 			return ent.channels
 		}
 	}
@@ -123,17 +196,20 @@ func (s *ServerState) loadEPGDay(day string) map[string][]EPGRow {
 	if err := json.Unmarshal(b, &j); err != nil || j.Channels == nil {
 		return nil
 	}
+	call.channels = j.Channels
 
 	if s.epgCacheDays > 0 {
+		nowNano := time.Now().UnixNano()
 		s.mu.Lock()
 		for len(s.epgLRU) >= s.epgCacheDays {
 			var oldestKey string
-			var oldestTime time.Time
+			var oldestNano int64
 			first := true
 			for k, v := range s.epgLRU {
-				if first || v.lastUsed.Before(oldestTime) {
+				ts := v.lastUsedNano.Load()
+				if first || ts < oldestNano {
 					oldestKey = k
-					oldestTime = v.lastUsed
+					oldestNano = ts
 					first = false
 				}
 			}
@@ -142,7 +218,9 @@ func (s *ServerState) loadEPGDay(day string) map[string][]EPGRow {
 			}
 			delete(s.epgLRU, oldestKey)
 		}
-		s.epgLRU[day] = &epgDayCacheEntry{day: day, channels: j.Channels, lastUsed: time.Now()}
+		ent := &epgDayCacheEntry{day: day, channels: j.Channels}
+		ent.lastUsedNano.Store(nowNano)
+		s.epgLRU[day] = ent
 		s.mu.Unlock()
 	}
 	return j.Channels
@@ -224,16 +302,35 @@ func (s *ServerState) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if name == "epg.xml" && strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "gzip") {
+	if name == "epg.xml" {
 		gzp := filepath.Join(s.outDir, "epg.xml.gz")
-		if st, err := os.Stat(gzp); err == nil && !st.IsDir() {
-			w.Header().Set("Content-Type", "application/xml; charset=utf-8")
-			w.Header().Set("Content-Encoding", "gzip")
-			w.Header().Set("Vary", "Accept-Encoding")
-			w.Header().Set("Cache-Control", "no-store, max-age=0")
-			w.Header().Set("Access-Control-Allow-Origin", "*")
-			http.ServeFile(w, r, gzp)
-			return
+		if strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "gzip") {
+			if st, err := os.Stat(gzp); err == nil && !st.IsDir() {
+				w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+				w.Header().Set("Content-Encoding", "gzip")
+				w.Header().Set("Vary", "Accept-Encoding")
+				w.Header().Set("Cache-Control", "no-store, max-age=0")
+				w.Header().Set("Access-Control-Allow-Origin", "*")
+				http.ServeFile(w, r, gzp)
+				return
+			}
+		}
+		// 若启用 --epg-gzip 导致磁盘仅存 epg.xml.gz，对不支持 gzip 的客户端自动流式解压兜底
+		xmlp := filepath.Join(s.outDir, "epg.xml")
+		if _, err := os.Stat(xmlp); os.IsNotExist(err) {
+			if f, err2 := os.Open(gzp); err2 == nil {
+				defer func() { _ = f.Close() }()
+				if gzr, err3 := gzip.NewReader(f); err3 == nil {
+					defer func() { _ = gzr.Close() }()
+					w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+					w.Header().Set("Cache-Control", "no-store, max-age=0")
+					w.Header().Set("Access-Control-Allow-Origin", "*")
+					if r.Method != http.MethodHead {
+						_, _ = io.Copy(w, gzr)
+					}
+					return
+				}
+			}
 		}
 	}
 
@@ -465,7 +562,7 @@ func (s *ServerState) handleCatchup(w http.ResponseWriter, r *http.Request, name
 		target = fmt.Sprintf("http://%s/%s/live1/%s/%s/1.m3u8", lt.Host, lt.CP, code, code)
 		cacheKey = code + "|live"
 	}
-	target = followOnce(target, 6*time.Second, cacheKey, ttl)
+	target = followOnceCtx(r.Context(), target, 6*time.Second, cacheKey, ttl)
 	shortName := name
 	if len(shortName) > 80 {
 		shortName = shortName[:80]

@@ -2,6 +2,7 @@ package main
 
 import (
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -141,7 +142,7 @@ func TestBuildValidatePublishAndHTTP(t *testing.T) {
 			Back: back, LogoFile: "aabbccddeeff.png", Group: grp, No: i,
 		})
 		progs = append(progs, Program{
-			UUID: uid, Title: "新闻联播", Start: t0, End: t0 + 1800, Cat: "新闻",
+			UUID: uid, Title: "新闻联播 热线13800138000", Start: t0, End: t0 + 1800, Cat: "新闻",
 		})
 	}
 
@@ -158,17 +159,18 @@ func TestBuildValidatePublishAndHTTP(t *testing.T) {
 
 	baseStatic := "http://192.168.1.1/iptv"
 	kept, err := buildOutputs(buildStatic, "223.110.247.216", chs, progs, "2026-12-07 16:50:00",
-		baseStatic, defaultCity, false, map[string]int{"南通": 1}, false, true)
+		baseStatic, defaultCity, false, map[string]int{"南通": 1}, false, true, false)
 	if err != nil || kept != 104 {
 		t.Fatalf("buildOutputs static err=%v kept=%d", err, kept)
 	}
 
 	origProbe := probeURLFunc
-	probeURLFunc = func(rawURL string, timeout time.Duration) bool { return true }
+	probeURLFunc = func(ctx context.Context, rawURL string, timeout time.Duration) bool { return true }
 	defer func() { probeURLFunc = origProbe }()
 
+	// 即使节目标题里包含 11 位热线电话（13800138000），也不应误杀隐私校验
 	ok, detail := validateBuild(buildStatic, chs, "223.110.247.216", logoStatic, true, false)
-	if !ok || detail["static"] != "clean" {
+	if !ok || detail["static"] != "clean" || detail["privacy"] != "clean" {
 		t.Fatalf("validateBuild static failed: ok=%v detail=%v", ok, detail)
 	}
 
@@ -190,7 +192,7 @@ func TestBuildValidatePublishAndHTTP(t *testing.T) {
 	// 验证 --static + --split-epg 正常产出按台 JSON 与 epg/day JSON
 	buildSplit := filepath.Join(tmp, "build_split")
 	if _, err := buildOutputs(buildSplit, "223.110.247.216", chs, progs, "2026-12-07 16:50:00",
-		baseStatic, defaultCity, false, map[string]int{"南通": 1}, true, true); err != nil {
+		baseStatic, defaultCity, false, map[string]int{"南通": 1}, true, true, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(buildSplit, "epg", chs[0].UUID, today+".json")); err != nil {
@@ -198,6 +200,26 @@ func TestBuildValidatePublishAndHTTP(t *testing.T) {
 	}
 	if ok2, d2 := validateBuild(buildSplit, chs, "223.110.247.216", logoStatic, true, true); !ok2 {
 		t.Fatalf("validateBuild split failed: %v", d2)
+	}
+
+	// 验证 --static + --epg-gzip 仅产出 epg.xml.gz，不写明文 epg.xml，且 M3U/JSON 指向 epg.xml.gz
+	buildGz := filepath.Join(tmp, "build_gz")
+	if _, err := buildOutputs(buildGz, "223.110.247.216", chs, progs, "2026-12-07 16:50:00",
+		baseStatic, defaultCity, false, map[string]int{"南通": 1}, false, true, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(buildGz, "epg.xml")); !os.IsNotExist(err) {
+		t.Fatalf("epgGzip mode should not write uncompressed epg.xml")
+	}
+	if _, err := os.Stat(filepath.Join(buildGz, "epg.xml.gz")); err != nil {
+		t.Fatalf("epgGzip mode missing epg.xml.gz: %v", err)
+	}
+	m3uGz, _ := os.ReadFile(filepath.Join(buildGz, "fongmi.m3u"))
+	if !strings.Contains(string(m3uGz), "url-tvg=\""+baseStatic+"/epg.xml.gz\"") {
+		t.Fatalf("epgGzip m3u did not point to epg.xml.gz")
+	}
+	if okGz, dGz := validateBuild(buildGz, chs, "223.110.247.216", logoStatic, true, false); !okGz {
+		t.Fatalf("validateBuild epgGzip failed: %v", dGz)
 	}
 
 	// 写入旧残留 epg/day 和无关用户文件，验证 publishBuild 清理旧 epg/、保留 logo/ 且不误删无关用户文件
@@ -225,7 +247,7 @@ func TestBuildValidatePublishAndHTTP(t *testing.T) {
 	outSrv := filepath.Join(tmp, "www")
 	buildSrv := filepath.Join(outSrv, ".build")
 	if _, err := buildOutputs(buildSrv, "223.110.247.216", chs, progs, "2026-12-07 16:50:00",
-		"http://127.0.0.1:12123", defaultCity, false, map[string]int{"南通": 1}, false, false); err != nil {
+		"http://127.0.0.1:12123", defaultCity, false, map[string]int{"南通": 1}, false, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := publishBuild(buildSrv, outSrv); err != nil {
@@ -238,7 +260,9 @@ func TestBuildValidatePublishAndHTTP(t *testing.T) {
 	}
 
 	origFollow := followFunc
-	followFunc = func(rawURL string, timeout time.Duration, cacheKey string, ttl time.Duration) string { return rawURL }
+	followFunc = func(ctx context.Context, rawURL string, timeout time.Duration, cacheKey string, ttl time.Duration) string {
+		return rawURL
+	}
 	defer func() { followFunc = origFollow }()
 
 	state := NewServerState(outSrv, logoStatic, 2)
@@ -267,12 +291,12 @@ func TestBuildValidatePublishAndHTTP(t *testing.T) {
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&epgOne)
 	_ = resp.Body.Close()
-	if epgOne.Date != today || len(epgOne.EPGData) != 1 || epgOne.EPGData[0].Title != "新闻联播" {
+	if epgOne.Date != today || len(epgOne.EPGData) != 1 || !strings.Contains(epgOne.EPGData[0].Title, "新闻联播") {
 		t.Fatalf("unexpected epgOne: %+v", epgOne)
 	}
 
-	// /diyp.php 双参数拼接兼容
-	resp, err = http.Get(ts.URL + "/diyp.php?ch={name}&date={date}?ch=" + chs[0].Name + "&date=" + today)
+	// /diyp.php 双参数拼接兼容 + 模糊频道名归一化（CCTV001 匹配 CCTV-001）
+	resp, err = http.Get(ts.URL + "/diyp.php?ch={name}&date={date}?ch=cctv001&date=" + today)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +307,21 @@ func TestBuildValidatePublishAndHTTP(t *testing.T) {
 	_ = json.NewDecoder(resp.Body).Decode(&diypResp)
 	_ = resp.Body.Close()
 	if diypResp.Key != chs[0].UUID || len(diypResp.EPGData) != 1 {
-		t.Fatalf("unexpected diypResp: %+v", diypResp)
+		t.Fatalf("unexpected diypResp (normalized name): %+v", diypResp)
+	}
+
+	// 验证仅存 epg.xml.gz 时，无 Accept-Encoding: gzip 的 /epg.xml 请求自动流式解压返回
+	_ = os.Remove(filepath.Join(outSrv, "epg.xml"))
+	plainReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/epg.xml", nil)
+	plainClient := &http.Client{Transport: &http.Transport{DisableCompression: true}}
+	plainResp, err := plainClient.Do(plainReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainBody, _ := io.ReadAll(plainResp.Body)
+	_ = plainResp.Body.Close()
+	if plainResp.StatusCode != http.StatusOK || !strings.Contains(string(plainBody), "新闻联播") {
+		t.Fatalf("expected on-the-fly gunzip fallback for /epg.xml, status=%d", plainResp.StatusCode)
 	}
 
 	// /epg.xml 自动 gzip

@@ -246,6 +246,8 @@
         <div class="actions">
           <button id="btn-generate" class="primary" type="button">立即生成 / 更新</button>
           <button id="btn-cdn" type="button">仅测速 CDN</button>
+          <button id="btn-stop" class="hidden" type="button" style="border-color:#dc2626;color:#dc2626">停止任务</button>
+          <button id="btn-clear-cache" type="button">清除 CDN 缓存</button>
           <button id="btn-refresh" type="button">刷新</button>
         </div>
       </div>
@@ -253,11 +255,11 @@
       <div class="grid-4">
         <div class="metric">
           <div class="label">当前状态</div>
-          <div id="st-badge" class="val ok">静态托管就绪 (uhttpd)</div>
+          <div id="st-badge" class="val ok">静态托管就绪（仅手动更新）</div>
         </div>
         <div class="metric">
-          <div class="label">频道 / 回看 / 台标</div>
-          <div class="val">277 台 · 251 回看 · 277 台标</div>
+          <div class="label">频道 / 回看 / 磁盘占用</div>
+          <div id="st-disk" class="val">277 台 · 251 回看 · ~10.1 MB</div>
         </div>
         <div class="metric">
           <div class="label">8 天节目单 (EPG)</div>
@@ -350,16 +352,21 @@
           <label for="cfg-schedule">每日定时更新时间（--schedule）</label>
           <input id="cfg-schedule" type="text" value="03:30" class="mono" />
         </div>
+        <div id="bind-wrap" class="field hidden">
+          <label for="cfg-bind">HTTP 监听地址（--bind）</label>
+          <input id="cfg-bind" type="text" value="" placeholder="留空自动绑定路由器 LAN IP（192.168.1.1）" class="mono" />
+        </div>
         <div id="port-wrap" class="field hidden">
           <label for="cfg-port">HTTP 监听端口（--port）</label>
           <input id="cfg-port" type="number" value="12123" class="mono" />
         </div>
       </div>
       <div class="check-row">
-        <label><input id="cfg-enabled" type="checkbox" checked /> 启用自动更新 / 服务</label>
+        <label><input id="cfg-enabled" type="checkbox" /> 启用自动更新 / 服务（默认关闭）</label>
         <label><input id="cfg-extra" type="checkbox" /> 纳入 25 个额外轮播频道（--extra）</label>
         <label><input id="cfg-multicast" type="checkbox" /> 额外写入组播线路（--multicast）</label>
-        <label><input id="cfg-split" type="checkbox" checked /> 拆分按台 EPG JSON（静态模式默认开启）</label>
+        <label><input id="cfg-split" type="checkbox" /> 额外拆分按台 EPG JSON（--split-epg）</label>
+        <label><input id="cfg-epggzip" type="checkbox" /> 仅保留 gzip 节目单（--epg-gzip，省约 8 MB）</label>
       </div>
       <div class="form-foot">
         <button id="btn-save" class="primary" type="button">保存并应用</button>
@@ -373,22 +380,27 @@
     (function() {
       const state = {
         mode: 'static',
+        enabled: false,
+        epgGzip: false,
         city: '320600',
         cityName: '南通',
         outDir: '/www/iptv',
+        bind: '',
         port: 12123,
         cdn: '223.110.247.222',
-        updated: '2026-12-08 03:30:18',
+        updated: '2026-12-18 03:30:18',
         activeTab: 'fongmi.m3u',
         generating: false,
+        timers: [],
         logText: `[03:30:01] Action: once | Mode: static | City: 320600
 [03:30:01] Out: /www/iptv | BaseURL: http://192.168.1.1/iptv
 [03:30:03] [1/6] 拉取全省频道与 13 市本地台... 277 台 / 23 组
-[03:30:05] [2/6] 台标本地化 -> /www/iptv/logo (277/277 已就绪)
+[03:30:05] [4/6] 台标本地化 -> /www/iptv/logo (277/277 已就绪)
 [03:30:11] [3/6] 拉取 8 天节目单 -> 57104 条（0 失败）
-[03:30:13] [4/6] CDN 测速优选 -> 223.110.247.222:6610 (28ms)
+[03:30:13] [6/6] CDN 223.110.247.222 预检通过（24/24），开始生成并自检（静态模式）...
+[03:30:16] [节目单] 57104 条 / 277 台 / 8 天 → 静态精简模式（仅生成 epg.xml / epg.xml.gz，跳过 epg/day JSON 省约 6 MB 闪存）
 [03:30:17] [节目单] epg.xml 57104 条 / 8.3MB（gz 0.5MB）
-[03:30:18] [自检] 直播 24/24｜台号 连续｜台标 10/10｜节目单JSON 4/4｜XMLTV 1/1｜回看 3/3｜DIYP 277 条｜隐私 clean｜静态 clean
+[03:30:18] [自检] 直播 24/24｜台号 连续｜台标 10/10｜节目单JSON xml-only｜XMLTV 1/1｜回看 3/3｜DIYP 277 条｜隐私 clean｜静态 clean
 [03:30:18] ✅ 原子发布完成 -> /www/iptv (exit=0)`
       };
 
@@ -418,8 +430,9 @@
       function buildSamples() {
         const base = getBase();
         const cdn = state.cdn;
+        const xmlName = state.epgGzip ? 'epg.xml.gz' : 'epg.xml';
         return {
-          'fongmi.m3u': `#EXTM3U url-tvg="${base}/epg.xml" x-tvg-url="${base}/epg.xml"
+          'fongmi.m3u': `#EXTM3U url-tvg="${base}/${xmlName}" x-tvg-url="${base}/${xmlName}"
 # 江苏移动 IPTV｜FongMi / DIYP / TVBox 通用｜${state.updated}｜277 台｜回看 7 天｜节目单 8 天
 #EXTINF:-1 tvg-id="G_CCTV-16-4K" tvg-name="CCTV-16 4K" tvg-chno="1" tvg-logo="${base}/logo/9ed607cfbbc1.png" group-title="超高清" catchup="default" catchup-days="7" catchup-source="http://${cdn}:6610/gitv/lookback/G_CCTV-16-4K/G_CCTV-16-4K/index.m3u8?playseek=\${(b)yyyyMMddHHmmss}-\${(e)yyyyMMddHHmmss}",CCTV-16 4K
 http://${cdn}:6610/gitv/live1/G_CCTV-16-4K/G_CCTV-16-4K/1.m3u8
@@ -439,19 +452,19 @@ ${state.cityName}新闻综合,http://${cdn}:6610/gitv/live1/G_${state.city}_1/G_
           'fongmi.json': JSON.stringify({
             notice: `江苏移动 IPTV｜277 台｜23 组｜回看 7 天｜节目单 8 天${state.mode === 'static' ? '｜静态托管' : ''}`,
             sites: [],
-            lives: [{ group: '江苏移动IPTV', name: '江苏移动', type: 0, url: `${base}/fongmi.m3u`, playerType: 1, ua: 'okhttp/3.12.0', epg: state.mode === 'static' ? `${base}/epg.xml` : `${base}/epg.php?ch={name}&date={date}&fmt=fongmi` }],
-            epg: [state.mode === 'static' ? `${base}/epg.xml` : `${base}/epg.php?ch={name}&date={date}&fmt=fongmi`]
+            lives: [{ group: '江苏移动IPTV', name: '江苏移动', type: 0, url: `${base}/fongmi.m3u`, playerType: 1, ua: 'okhttp/3.12.0', epg: state.mode === 'static' ? `${base}/${xmlName}` : `${base}/epg.php?ch={name}&date={date}&fmt=fongmi` }],
+            epg: [state.mode === 'static' ? `${base}/${xmlName}` : `${base}/epg.php?ch={name}&date={date}&fmt=fongmi`]
           }, null, 2),
           'tvbox.json': JSON.stringify({
             sites: [],
-            lives: [{ name: '江苏移动IPTV', type: 0, url: `${base}/fongmi.m3u`, playerType: 1, ua: 'okhttp/3.12.0', epg: state.mode === 'static' ? `${base}/epg.xml` : `${base}/epg.php?ch={name}&date={date}` }],
-            epg: [state.mode === 'static' ? `${base}/epg.xml` : `${base}/epg.php?ch={name}&date={date}`]
+            lives: [{ name: '江苏移动IPTV', type: 0, url: `${base}/fongmi.m3u`, playerType: 1, ua: 'okhttp/3.12.0', epg: state.mode === 'static' ? `${base}/${xmlName}` : `${base}/epg.php?ch={name}&date={date}` }],
+            epg: [state.mode === 'static' ? `${base}/${xmlName}` : `${base}/epg.php?ch={name}&date={date}`]
           }, null, 2),
           '.meta.json': JSON.stringify({
             edition: 'v7-go', mode: state.mode, updated: state.updated, cdn: `http://${cdn}:6610`,
             channels: 277, groups: 23, with_catchup: 251, with_logo: 277, epg_days: 8, epg_programs: 57104,
-            epg_span: '2026-12-01 ~ 2026-12-08',
-            check: { live: '24/24', no: '连续', logo: '10/10', epg: '4/4', xml: '1/1', back: '3/3', diyp: 277, privacy: 'clean' }
+            epg_span: '2026-12-11 ~ 2026-12-18',
+            check: { live: '24/24', no: '连续', logo: '10/10', epg: state.mode === 'static' ? 'xml-only' : '4/4', xml: '1/1', back: '3/3', diyp: 277, privacy: 'clean' }
           }, null, 2),
           '__log__': state.logText
         };
@@ -460,9 +473,13 @@ ${state.cityName}新闻综合,http://${cdn}:6610/gitv/live1/G_${state.city}_1/G_
       function renderFiles() {
         const base = getBase();
         document.getElementById('out-dir-tag').textContent = '输出目录: ' + document.getElementById('cfg-outdir').value;
+        document.getElementById('st-disk').textContent = state.epgGzip
+          ? '277 台 · 251 回看 · ~2.4 MB'
+          : '277 台 · 251 回看 · ~10.1 MB';
         const tbody = document.getElementById('files-tbody');
         tbody.innerHTML = '';
         fileMeta.forEach(f => {
+          if (state.epgGzip && f.name === 'epg.xml') return;
           const url = `${base}/${f.name}`;
           const tr = document.createElement('tr');
           tr.innerHTML = `
@@ -513,12 +530,30 @@ ${state.cityName}新闻综合,http://${cdn}:6610/gitv/live1/G_${state.city}_1/G_
         if (state.activeTab === '__log__') box.scrollTop = box.scrollHeight;
       }
 
+      function updateIdleBadge() {
+        const badge = document.getElementById('st-badge');
+        badge.className = 'val ok';
+        if (state.mode === 'static') {
+          badge.textContent = state.enabled ? '静态托管就绪（已启用定时）' : '静态托管就绪（仅手动更新）';
+        } else {
+          const bindHost = state.bind || '192.168.1.1';
+          badge.textContent = state.enabled
+            ? `内置 HTTP 服务运行中 (${bindHost}:${state.port})`
+            : '内置 HTTP 服务未启用（可勾选下方开关）';
+        }
+      }
+
       function simulateGenerate(action) {
         if (state.generating) return;
         state.generating = true;
         const btn = document.getElementById('btn-generate');
+        const cdnBtn = document.getElementById('btn-cdn');
+        const stopBtn = document.getElementById('btn-stop');
         btn.disabled = true;
-        btn.textContent = '正在生成...';
+        cdnBtn.disabled = true;
+        stopBtn.classList.remove('hidden');
+        btn.textContent = action === 'test-cdn' ? '立即生成 / 更新' : '正在生成...';
+        cdnBtn.textContent = action === 'test-cdn' ? '正在测速...' : '仅测速 CDN';
         const badge = document.getElementById('st-badge');
         badge.className = 'val warn';
         badge.textContent = action === 'test-cdn' ? '正在测速 CDN 池...' : '正在抓取频道并生成...';
@@ -534,28 +569,31 @@ ${state.cityName}新闻综合,http://${cdn}:6610/gitv/live1/G_${state.city}_1/G_
           : [
               `[${now}] Action: once | Mode: ${state.mode} | City: ${state.city} (${state.cityName})`,
               `[${now}] [1/6] 拉取全省频道与 13 市本地台... 277 台 / 23 组`,
-              `[${now}] [2/6] 台标本地化 -> ${state.outDir}/logo (277/277)`,
+              `[${now}] [4/6] 台标本地化 -> ${state.outDir}/logo (277/277)`,
               `[${now}] [3/6] 拉取 8 天节目单 -> 57104 条（0 失败）`,
-              `[${now}] [4/6] CDN 优选 -> 223.110.247.216:6610 (25ms)`,
-              `[${now}] [6/6] 自检：直播 24/24｜台号 连续｜台标 10/10｜EPG 4/4｜隐私 clean`,
+              `[${now}] [6/6] CDN 223.110.247.216 预检通过（24/24），开始生成并自检...`,
+              `[${now}] [自检] 直播 24/24｜台号 连续｜台标 10/10｜节目单JSON ${state.mode === 'static' ? 'xml-only' : '4/4'}｜XMLTV 1/1｜隐私 clean`,
               `[${now}] ✅ 原子发布完成 -> ${state.outDir} (exit=0)`
             ];
 
         state.logText = '';
         state.activeTab = '__log__';
+        state.timers = [];
         renderPreview();
         steps.forEach((line, idx) => {
-          setTimeout(() => {
+          const tid = setTimeout(() => {
             state.logText += (idx ? '\n' : '') + line;
-            renderPreview();
+            if (state.activeTab === '__log__') renderPreview();
             if (idx === steps.length - 1) {
               state.generating = false;
               state.cdn = '223.110.247.216';
               state.updated = new Date().toISOString().replace('T', ' ').slice(0, 19);
               btn.disabled = false;
+              cdnBtn.disabled = false;
+              stopBtn.classList.add('hidden');
               btn.textContent = '立即生成 / 更新';
-              badge.className = 'val ok';
-              badge.textContent = state.mode === 'static' ? '静态托管就绪 (uhttpd)' : `内置 HTTP 服务运行中 (:${state.port})`;
+              cdnBtn.textContent = '仅测速 CDN';
+              updateIdleBadge();
               document.getElementById('st-cdn').textContent = state.cdn + ':6610';
               document.getElementById('st-updated').textContent = state.updated;
               renderFiles();
@@ -570,11 +608,27 @@ ${state.cityName}新闻综合,http://${cdn}:6610/gitv/live1/G_${state.city}_1/G_
               }
             }
           }, (idx + 1) * 300);
+          state.timers.push(tid);
         });
       }
 
       document.getElementById('btn-generate').onclick = () => simulateGenerate('once');
       document.getElementById('btn-cdn').onclick = () => simulateGenerate('test-cdn');
+      document.getElementById('btn-stop').onclick = () => {
+        state.timers.forEach(clearTimeout);
+        state.timers = [];
+        state.generating = false;
+        document.getElementById('btn-generate').disabled = false;
+        document.getElementById('btn-generate').textContent = '立即生成 / 更新';
+        document.getElementById('btn-cdn').disabled = false;
+        document.getElementById('btn-cdn').textContent = '仅测速 CDN';
+        document.getElementById('btn-stop').classList.add('hidden');
+        state.logText += '\n[已中止] 收到停止信号，已清理临时目录并释放锁';
+        updateIdleBadge();
+        renderPreview();
+        showToast('已停止当前任务');
+      };
+      document.getElementById('btn-clear-cache').onclick = () => showToast('已清除 CDN 测速缓存（演示模式）');
       document.getElementById('btn-refresh').onclick = () => { renderFiles(); renderPreview(); showToast('已刷新状态与预览'); };
       document.getElementById('btn-copy-content').onclick = () => {
         navigator.clipboard?.writeText(document.getElementById('preview-box').textContent).catch(() => {});
@@ -582,6 +636,7 @@ ${state.cityName}新闻综合,http://${cdn}:6610/gitv/live1/G_${state.city}_1/G_
       };
       document.getElementById('cfg-mode').onchange = (e) => {
         state.mode = e.target.value;
+        document.getElementById('bind-wrap').classList.toggle('hidden', state.mode !== 'server');
         document.getElementById('port-wrap').classList.toggle('hidden', state.mode !== 'server');
         document.getElementById('cfg-baseurl').value = state.mode === 'static'
           ? 'http://192.168.1.1/iptv'
@@ -592,10 +647,11 @@ ${state.cityName}新闻综合,http://${cdn}:6610/gitv/live1/G_${state.city}_1/G_
         state.city = sel.value;
         state.cityName = sel.options[sel.selectedIndex].text.split(' ')[0];
         state.outDir = document.getElementById('cfg-outdir').value.trim() || '/www/iptv';
+        state.bind = document.getElementById('cfg-bind').value.trim();
         state.port = document.getElementById('cfg-port').value || 12123;
-        document.getElementById('st-badge').textContent = state.mode === 'static'
-          ? '静态托管就绪 (uhttpd)'
-          : `内置 HTTP 服务运行中 (:${state.port})`;
+        state.enabled = document.getElementById('cfg-enabled').checked;
+        state.epgGzip = document.getElementById('cfg-epggzip').checked;
+        updateIdleBadge();
         renderFiles();
         renderPreview();
         showToast('配置已保存并应用（演示模式）');

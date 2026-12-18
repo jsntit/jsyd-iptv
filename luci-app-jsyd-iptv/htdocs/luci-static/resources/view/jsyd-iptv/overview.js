@@ -25,6 +25,18 @@ var callStop = rpc.declare({
 	expect: {}
 });
 
+var callRestartService = rpc.declare({
+	object: 'luci.jsyd_iptv',
+	method: 'restart_service',
+	expect: {}
+});
+
+var callClearCache = rpc.declare({
+	object: 'luci.jsyd_iptv',
+	method: 'clear_cache',
+	expect: {}
+});
+
 var callListFiles = rpc.declare({
 	object: 'luci.jsyd_iptv',
 	method: 'list_files',
@@ -135,7 +147,11 @@ return view.extend({
 			[ _('当前状态'), stateBadge ],
 			[ _('运行模式'), st.mode === 'server' ? _('内置 HTTP 服务模式') : _('静态托管模式（--static / 复用 uhttpd）') ],
 			[ _('对外访问前缀'), st.base_url ? E('a', { 'href': st.base_url + '/fongmi.m3u', 'target': '_blank' }, st.base_url) : '-' ],
-			[ _('输出目录'), E('code', {}, st.out_dir || '/www/iptv') ]
+			[ _('输出目录'), E('code', {}, st.out_dir || '/www/iptv') ],
+			[ _('磁盘占用'), E('span', {}, [
+				_('输出目录') + ' ', E('strong', {}, formatBytes(st.out_dir_bytes || 0)),
+				' · ' + _('缓存目录') + ' ', E('strong', {}, formatBytes(st.data_dir_bytes || 0))
+			]) ]
 		];
 
 		if (meta) {
@@ -270,6 +286,7 @@ return view.extend({
 		var genBtn = document.getElementById('jsyd-btn-generate');
 		var cdnBtn = document.getElementById('jsyd-btn-cdn');
 		var stopBtn = document.getElementById('jsyd-btn-stop');
+		var restartBtn = document.getElementById('jsyd-btn-restart');
 
 		if (genBtn) {
 			genBtn.disabled = busy;
@@ -281,6 +298,9 @@ return view.extend({
 		}
 		if (stopBtn) {
 			stopBtn.style.display = busy ? '' : 'none';
+		}
+		if (restartBtn) {
+			restartBtn.style.display = (st && st.mode === 'server' && st.enabled) ? '' : 'none';
 		}
 	},
 
@@ -367,6 +387,26 @@ return view.extend({
 		});
 	},
 
+	triggerRestart: function() {
+		var self = this;
+		return callRestartService().then(function() {
+			ui.addNotification(null, E('p', _('已重载 / 重启 jsyd-iptv 服务。')), 'info');
+			window.setTimeout(function() { self.refreshAll(true); }, 1500);
+		});
+	},
+
+	triggerClearCache: function() {
+		var self = this;
+		if (!confirm(_('确认清除 CDN 测速缓存（cdn.txt）？下次生成时将自动重新测速优选 CDN。')))
+			return;
+		return callClearCache().then(function(res) {
+			ui.addNotification(null, E('p', (res && res.existed)
+				? _('已清除 CDN 测速缓存，下次生成将重新测速。')
+				: _('当前无 CDN 测速缓存文件。')), 'info');
+			self.refreshAll(true);
+		});
+	},
+
 	render: function(data) {
 		var self = this;
 		var st = data[1] || {};
@@ -425,6 +465,18 @@ return view.extend({
 						'style': st.generating ? '' : 'display:none',
 						'click': function() { self.triggerStop(); }
 					}, _('停止任务')),
+					E('button', {
+						'id': 'jsyd-btn-restart',
+						'type': 'button',
+						'class': 'cbi-button cbi-button-neutral',
+						'style': (st.mode === 'server' && st.enabled) ? '' : 'display:none',
+						'click': function() { self.triggerRestart(); }
+					}, _('重启服务')),
+					E('button', {
+						'type': 'button',
+						'class': 'cbi-button cbi-button-neutral',
+						'click': function() { self.triggerClearCache(); }
+					}, _('清除 CDN 缓存')),
 					E('button', {
 						'type': 'button',
 						'class': 'cbi-button cbi-button-neutral',
@@ -507,7 +559,7 @@ return view.extend({
 		o.rmempty = false;
 
 		o = s.option(form.Value, 'out_dir', _('输出目录（--out）'),
-			_('必须为独立子目录（禁止填 /www 或系统根目录）。静态精简模式默认 /www/iptv 约占 10 MB；小闪存设备可指向外挂存储或 /tmp/iptv（再软链至 /www/iptv 实现零闪存磨损）。'));
+			_('必须为独立子目录（禁止填 /www 或系统根目录）。静态精简模式约占 10 MB（开启下方 --epg-gzip 后仅约 2.5 MB）；设为 /tmp/iptv 可实现零闪存磨损（启用自动更新时重启会自动软链并补生成）。'));
 		o.default = '/www/iptv';
 		o.rmempty = false;
 		o.validate = function(section_id, value) {
@@ -555,6 +607,11 @@ return view.extend({
 
 		o = s.option(form.Flag, 'split_epg', _('额外拆分按台 EPG JSON（--split-epg）'),
 			_('默认关闭（静态模式仅生成 epg.xml / epg.xml.gz，省约 26 MB 与 2200+ 小文件）；仅定制客户端直读 /epg/<id>/<日期>.json 时开启。'));
+		o.default = '0';
+		o.rmempty = false;
+
+		o = s.option(form.Flag, 'epg_gzip', _('仅保留 gzip 节目单（--epg-gzip）'),
+			_('跳过落盘约 8 MB 的明文 epg.xml，将 M3U/JSON 的节目单地址直接指向 epg.xml.gz（总占用降至约 2.5 MB，FongMi / TVBox / 影视仓 / TiviMate / Kodi 原生支持）。'));
 		o.default = '0';
 		o.rmempty = false;
 

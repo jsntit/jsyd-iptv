@@ -225,6 +225,7 @@ type Config struct {
 	Extra        bool
 	Multicast    bool
 	SplitEPG     bool
+	EPGGzip      bool
 	Static       bool
 	TestCDN      bool
 	EPGCacheDays int

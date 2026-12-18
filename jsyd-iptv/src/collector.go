@@ -122,10 +122,17 @@ var (
 )
 
 func followOnce(rawURL string, timeout time.Duration, cacheKey string, ttl time.Duration) string {
-	return followFunc(rawURL, timeout, cacheKey, ttl)
+	return followOnceCtx(context.Background(), rawURL, timeout, cacheKey, ttl)
 }
 
-func followOnceImpl(rawURL string, timeout time.Duration, cacheKey string, ttl time.Duration) string {
+func followOnceCtx(ctx context.Context, rawURL string, timeout time.Duration, cacheKey string, ttl time.Duration) string {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return followFunc(ctx, rawURL, timeout, cacheKey, ttl)
+}
+
+func followOnceImpl(parent context.Context, rawURL string, timeout time.Duration, cacheKey string, ttl time.Duration) string {
 	key := cacheKey
 	if key == "" {
 		key = rawURL
@@ -139,7 +146,7 @@ func followOnceImpl(rawURL string, timeout time.Duration, cacheKey string, ttl t
 	targetCacheMu.Unlock()
 
 	final := rawURL
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	if req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil); err == nil {
 		req.Header.Set("User-Agent", userAgent)
@@ -852,11 +859,21 @@ func localizeLogosCtx(ctx context.Context, chs []Channel, logoDir string) int {
 var probeURLFunc = probeURLImpl
 
 func probeURL(rawURL string, timeout time.Duration) bool {
-	return probeURLFunc(rawURL, timeout)
+	return probeURLCtx(context.Background(), rawURL, timeout)
 }
 
-func probeURLImpl(rawURL string, timeout time.Duration) bool {
-	b, err := httpGet(rawURL, timeout, 0)
+func probeURLCtx(ctx context.Context, rawURL string, timeout time.Duration) bool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+	return probeURLFunc(ctx, rawURL, timeout)
+}
+
+func probeURLImpl(ctx context.Context, rawURL string, timeout time.Duration) bool {
+	b, err := httpGetCtx(ctx, rawURL, timeout, 0)
 	if err != nil {
 		return false
 	}
@@ -872,14 +889,17 @@ type cdnResult struct {
 	MS   int
 }
 
-func probeHost(host, cp, code string, timeout time.Duration) (cdnResult, bool) {
+func probeHostCtx(ctx context.Context, host, cp, code string, timeout time.Duration) (cdnResult, bool) {
 	paths := []string{
 		fmt.Sprintf("/%s/live1/%s/%s/1.m3u8", cp, code, code),
 		fmt.Sprintf("/gitv/live1/%s/%s/1.m3u8", code, code),
 	}
 	for _, p := range paths {
+		if ctx.Err() != nil {
+			return cdnResult{}, false
+		}
 		t0 := time.Now()
-		b, err := httpGet(fmt.Sprintf("http://%s:6610%s", host, p), timeout, 0)
+		b, err := httpGetCtx(ctx, fmt.Sprintf("http://%s:6610%s", host, p), timeout, 0)
 		if err != nil {
 			continue
 		}
@@ -900,6 +920,10 @@ type cdnCacheFile struct {
 }
 
 func rankCDN(sample Channel, cdnMark string) ([]cdnResult, error) {
+	return rankCDNCtx(context.Background(), sample, cdnMark)
+}
+
+func rankCDNCtx(ctx context.Context, sample Channel, cdnMark string) ([]cdnResult, error) {
 	logf("[5/6] CDN 池测速（%d 个主机）...", len(cdnPool))
 	jobs := make(chan string, len(cdnPool))
 	for _, h := range cdnPool {
@@ -918,7 +942,10 @@ func rankCDN(sample Channel, cdnMark string) ([]cdnResult, error) {
 		go func() {
 			defer wg.Done()
 			for h := range jobs {
-				if r, ok := probeHost(h, sample.CP, sample.Code, 3*time.Second); ok {
+				if ctx.Err() != nil {
+					return
+				}
+				if r, ok := probeHostCtx(ctx, h, sample.CP, sample.Code, 3*time.Second); ok {
 					mu.Lock()
 					got = append(got, r)
 					mu.Unlock()
@@ -927,6 +954,9 @@ func rankCDN(sample Channel, cdnMark string) ([]cdnResult, error) {
 		}()
 	}
 	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	sort.Slice(got, func(i, j int) bool { return got[i].MS < got[j].MS })
 	if len(got) == 0 {
@@ -970,7 +1000,7 @@ func cachedCDN(cdnMark string, maxAge time.Duration) []string {
 	return cp
 }
 
-func filterExtraChannels(chs []Channel, cdn string) []Channel {
+func filterExtraChannelsCtx(ctx context.Context, chs []Channel, cdn string) []Channel {
 	var extraIdx []int
 	for i, c := range chs {
 		if c.IsExtra {
@@ -995,9 +1025,12 @@ func filterExtraChannels(chs []Channel, cdn string) []Channel {
 		go func() {
 			defer wg.Done()
 			for pos := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
 				c := chs[extraIdx[pos]]
 				u := fmt.Sprintf("http://%s:6610/%s/live1/%s/%s/1.m3u8", cdn, c.CP, c.Code, c.Code)
-				okFlags[pos] = probeURL(u, 5*time.Second)
+				okFlags[pos] = probeURLCtx(ctx, u, 5*time.Second)
 			}
 		}()
 	}

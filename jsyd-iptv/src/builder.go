@@ -76,20 +76,24 @@ func marshalIndent(v any) ([]byte, error) {
 }
 
 func buildOutputs(out, cdn string, chs []Channel, progs []Program, stamp, base, homeCity string,
-	multicast bool, cityCounts map[string]int, splitEPG, staticMode bool) (int, error) {
+	multicast bool, cityCounts map[string]int, splitEPG, staticMode, epgGzip bool) (int, error) {
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return 0, err
 	}
 	base = strings.TrimRight(base, "/")
 	// 仅在显式开启 --split-epg 时落盘 2200+ 按台 EPG 小文件（省约 20 MB 闪存）
-	// 静态模式下未开 --split-epg 时同步跳过 epg/day/*.json（静态播放器只读 epg.xml，再省约 6 MB 闪存与每日擦写）
+	// 静态模式下未开 --split-epg 时同步跳过 epg/day/*.json（静态播放器只读 epg.xml / epg.xml.gz，再省约 6 MB 闪存与每日擦写）
 	emitSplit := splitEPG
 	emitDayJSON := !staticMode || splitEPG
+	xmlFileName := "epg.xml"
+	if epgGzip {
+		xmlFileName = "epg.xml.gz"
+	}
 
 	// ---------- fongmi.m3u ----------
 	var m3u strings.Builder
 	m3u.Grow(len(chs) * 260)
-	fmt.Fprintf(&m3u, "#EXTM3U url-tvg=\"%s/epg.xml\" x-tvg-url=\"%s/epg.xml\"\n", base, base)
+	fmt.Fprintf(&m3u, "#EXTM3U url-tvg=\"%s/%s\" x-tvg-url=\"%s/%s\"\n", base, xmlFileName, base, xmlFileName)
 	fmt.Fprintf(&m3u, "# 江苏移动 IPTV｜FongMi / DIYP / TVBox 通用｜%s｜%d 台｜回看 7 天｜节目单 %d 天\n",
 		stamp, len(chs), epgSpan)
 	for _, c := range chs {
@@ -121,7 +125,7 @@ func buildOutputs(out, cdn string, chs []Channel, progs []Program, stamp, base, 
 	diyp.Grow(len(chs) * 90)
 	if staticMode {
 		fmt.Fprintf(&diyp, "# 江苏移动 IPTV｜DIYP 影音 TXT 源（静态托管模式）｜更新 %s｜%d 台\n", stamp, len(chs))
-		fmt.Fprintf(&diyp, "# 静态模式：所有频道直连 CDN（无动态中转路由），节目单静态文件为 %s/epg.xml\n", base)
+		fmt.Fprintf(&diyp, "# 静态模式：所有频道直连 CDN（无动态中转路由），节目单静态文件为 %s/%s\n", base, xmlFileName)
 		diyp.WriteString("# 如需 DIYP 回看与动态 EPG，请使用服务模式（去掉 --static）\n")
 		diyp.WriteString("# 分组：本地·<城市> 即各市本地台；苏州（320500）平台侧不下发本地台，故无「本地·苏州」\n")
 		diyp.WriteString("# 若左侧少了某个分组（如超高清/央视），在 DIYP 显示设置里把该分组勾回来即可\n")
@@ -233,7 +237,7 @@ func buildOutputs(out, cdn string, chs []Channel, progs []Program, stamp, base, 
 		logf("[节目单] %d 条 / %d 台 / %d 天 → 静态精简模式（仅生成 epg.xml / epg.xml.gz，跳过 epg/day JSON 省约 6 MB 闪存）", kept, len(chs), len(bucket))
 	}
 
-	// ---------- 流式同时写出 epg.xml 与 epg.xml.gz（省内存） ----------
+	// ---------- 流式写出 epg.xml（可选跳过）与 epg.xml.gz（省内存与闪存） ----------
 	xmlItems := make([]Program, 0, kept)
 	for _, bych := range bucket {
 		for _, items := range bych {
@@ -250,17 +254,24 @@ func buildOutputs(out, cdn string, chs []Channel, progs []Program, stamp, base, 
 
 	xmlTmp := filepath.Join(out, "epg.xml.tmp")
 	gzTmp := filepath.Join(out, "epg.xml.gz.tmp")
-	xf, err := os.Create(xmlTmp)
-	if err != nil {
-		return 0, err
-	}
 	gf, err := os.Create(gzTmp)
 	if err != nil {
-		_ = xf.Close()
 		return 0, err
 	}
+	var xf *os.File
+	if !epgGzip {
+		xf, err = os.Create(xmlTmp)
+		if err != nil {
+			_ = gf.Close()
+			return 0, err
+		}
+	}
 	gzw, _ := gzip.NewWriterLevel(gf, 6)
-	bw := bufio.NewWriterSize(io.MultiWriter(xf, gzw), 64*1024)
+	var sink io.Writer = gzw
+	if xf != nil {
+		sink = io.MultiWriter(xf, gzw)
+	}
+	bw := bufio.NewWriterSize(sink, 64*1024)
 
 	fmt.Fprintf(bw, "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE tv SYSTEM \"xmltv.dtd\">\n<tv generator-info-name=\"jsydtv-v7\" generator-info-url=\"%s\">\n", xmlEscape(base))
 	for _, c := range chs {
@@ -278,35 +289,47 @@ func buildOutputs(out, cdn string, chs []Channel, progs []Program, stamp, base, 
 	if err := bw.Flush(); err != nil {
 		_ = gzw.Close()
 		_ = gf.Close()
-		_ = xf.Close()
+		if xf != nil {
+			_ = xf.Close()
+		}
 		return 0, err
 	}
 	if err := gzw.Close(); err != nil {
 		_ = gf.Close()
-		_ = xf.Close()
+		if xf != nil {
+			_ = xf.Close()
+		}
 		return 0, err
 	}
 	_ = gf.Close()
-	_ = xf.Close()
-	if err := os.Rename(xmlTmp, filepath.Join(out, "epg.xml")); err != nil {
-		return 0, err
+	if xf != nil {
+		_ = xf.Close()
+		if err := os.Rename(xmlTmp, filepath.Join(out, "epg.xml")); err != nil {
+			return 0, err
+		}
 	}
 	if err := os.Rename(gzTmp, filepath.Join(out, "epg.xml.gz")); err != nil {
 		return 0, err
 	}
 	var xmlMB, gzMB float64
-	if st, err := os.Stat(filepath.Join(out, "epg.xml")); err == nil {
-		xmlMB = float64(st.Size()) / 1048576.0
+	if !epgGzip {
+		if st, err := os.Stat(filepath.Join(out, "epg.xml")); err == nil {
+			xmlMB = float64(st.Size()) / 1048576.0
+		}
 	}
 	if st, err := os.Stat(filepath.Join(out, "epg.xml.gz")); err == nil {
 		gzMB = float64(st.Size()) / 1048576.0
 	}
-	logf("[节目单] epg.xml %d 条 / %.1fMB（gz %.1fMB）", len(xmlItems), xmlMB, gzMB)
+	if epgGzip {
+		logf("[节目单] epg.xml.gz %d 条 / %.1fMB（--epg-gzip 跳过明文 epg.xml）", len(xmlItems), gzMB)
+	} else {
+		logf("[节目单] epg.xml %d 条 / %.1fMB（gz %.1fMB）", len(xmlItems), xmlMB, gzMB)
+	}
 
 	// ---------- fongmi.json ----------
 	fongmiEPG := base + "/epg.php?ch={name}&date={date}&fmt=fongmi"
 	if staticMode {
-		fongmiEPG = base + "/epg.xml"
+		fongmiEPG = base + "/" + xmlFileName
 	}
 	modeTag := ""
 	if staticMode {
@@ -337,7 +360,7 @@ func buildOutputs(out, cdn string, chs []Channel, progs []Program, stamp, base, 
 	// ---------- tvbox.json ----------
 	tvboxEPG := base + "/epg.php?ch={name}&date={date}"
 	if staticMode {
-		tvboxEPG = base + "/epg.xml"
+		tvboxEPG = base + "/" + xmlFileName
 	}
 	tvboxCfg := map[string]any{
 		"sites": []any{},
@@ -372,7 +395,7 @@ func buildOutputs(out, cdn string, chs []Channel, progs []Program, stamp, base, 
 	urls := map[string]string{
 		"fongmi":     base + "/fongmi.json",
 		"m3u":        base + "/fongmi.m3u",
-		"epg_xml":    base + "/epg.xml",
+		"epg_xml":    base + "/" + xmlFileName,
 		"epg_xml_gz": base + "/epg.xml.gz",
 		"epg_json":   base + "/epg/{id}/{date}.json",
 		"epg_day":    base + "/epg/day/{date}.json",
@@ -435,7 +458,8 @@ func sampleChannels(rnd *rand.Rand, src []Channel, n int) []Channel {
 	return out
 }
 
-func validateBuild(out string, chs []Channel, cdn, logoDir string, staticMode, splitEPG bool) (bool, map[string]any) {
+// probeLiveCDN 在写盘前先抽检候选 CDN 直播连通性，避免失败 CDN 白白擦写 Flash 和重复压缩 epg.xml.gz
+func probeLiveCDN(ctx context.Context, chs []Channel, cdn string) (int, int, bool) {
 	rnd := rand.New(rand.NewSource(7))
 	seen := make(map[string]bool)
 	sample := make([]Channel, 0, 24)
@@ -454,17 +478,42 @@ func validateBuild(out string, chs []Channel, cdn, logoDir string, staticMode, s
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 12)
 	for _, c := range sample {
+		if ctx.Err() != nil {
+			break
+		}
 		wg.Add(1)
 		sem <- struct{}{}
 		go func(ch Channel) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			if probeURL(liveURL(cdn, ch), 8*time.Second) {
+			if probeURLCtx(ctx, liveURL(cdn, ch), 8*time.Second) {
 				atomic.AddInt32(&liveOK, 1)
 			}
 		}(c)
 	}
 	wg.Wait()
+
+	minLive := int(float64(len(sample)) * 0.75)
+	if minLive < 3 {
+		minLive = 3
+	}
+	if len(sample) < minLive {
+		minLive = len(sample)
+	}
+	ok := ctx.Err() == nil && int(liveOK) >= minLive
+	return int(liveOK), len(sample), ok
+}
+
+func validateBuild(out string, chs []Channel, cdn, logoDir string, staticMode, splitEPG bool) (bool, map[string]any) {
+	return validateBuildCtx(context.Background(), out, chs, cdn, logoDir, staticMode, splitEPG, -1, 0)
+}
+
+func validateBuildCtx(ctx context.Context, out string, chs []Channel, cdn, logoDir string, staticMode, splitEPG bool, preLiveOK, preLiveTotal int) (bool, map[string]any) {
+	rnd := rand.New(rand.NewSource(7))
+	liveOK, sampleLen := preLiveOK, preLiveTotal
+	if liveOK < 0 {
+		liveOK, sampleLen, _ = probeLiveCDN(ctx, chs, cdn)
+	}
 
 	// 台号连续
 	nos := make([]int, len(chs))
@@ -544,7 +593,7 @@ func validateBuild(out string, chs []Channel, cdn, logoDir string, staticMode, s
 		_ = f.Close()
 	}
 
-	// 回看抽检（不阻断发布）
+	// 回看抽检（不阻断发布，支持 ctx 取消）
 	y := time.Now().In(tz8).AddDate(0, 0, -1).Format("20060102")
 	var backCands []Channel
 	for _, c := range chs {
@@ -555,38 +604,31 @@ func validateBuild(out string, chs []Channel, cdn, logoDir string, staticMode, s
 	backPick := sampleChannels(rnd, backCands, 3)
 	backOK := 0
 	for _, c := range backPick {
+		if ctx.Err() != nil {
+			break
+		}
 		u := fmt.Sprintf("http://%s:6610/%s/lookback/%s/%s/index.m3u8?playseek=%s200000-%s210000",
 			cdn, c.CP, c.Code, c.Code, y, y)
-		if probeURL(u, 12*time.Second) {
+		if probeURLCtx(ctx, u, 12*time.Second) {
 			backOK++
 		}
 	}
 
-	// 隐私 + 静态残留流式扫描（避免一次性把 ~8 MB epg.xml 整块读入内存）
+	// 隐私 + 静态残留流式扫描：
+	// 仅扫描播放列表与配置文件（跳过 epg.xml / epg JSON 节目名，防止节目标题里出现 11 位热线电话触发手机号误杀）
 	var leaks, dynLeaks []string
-	staticCheckFiles := map[string]bool{
-		"fongmi.m3u": true, "fongmi.json": true, "tvbox.json": true, "diyp.txt": true, ".meta.json": true,
-	}
+	checkFiles := []string{"fongmi.m3u", "fongmi.json", "tvbox.json", "diyp.txt", ".meta.json"}
 	scanBuf := make([]byte, 64*1024)
-	_ = filepath.Walk(out, func(p string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() {
-			return nil
-		}
-		fn := info.Name()
-		ext := strings.ToLower(filepath.Ext(fn))
-		if ext != ".m3u" && ext != ".json" && ext != ".xml" && ext != ".txt" {
-			return nil
-		}
+	for _, fn := range checkFiles {
+		p := filepath.Join(out, fn)
 		f, err := os.Open(p)
 		if err != nil {
-			return nil
+			continue
 		}
-		defer func() { _ = f.Close() }()
 		sc := bufio.NewScanner(f)
 		sc.Buffer(scanBuf, 4*1024*1024)
 		privHit := false
 		dynHit := false
-		checkDyn := staticMode && staticCheckFiles[fn]
 		for sc.Scan() {
 			line := sc.Bytes()
 			if !privHit {
@@ -598,16 +640,16 @@ func validateBuild(out string, chs []Channel, cdn, logoDir string, staticMode, s
 					}
 				}
 			}
-			if checkDyn && !dynHit && dynamicRouteRe.Match(line) {
+			if staticMode && !dynHit && dynamicRouteRe.Match(line) {
 				dynLeaks = append(dynLeaks, fn)
 				dynHit = true
 			}
-			if privHit && (!checkDyn || dynHit) {
+			if privHit && (!staticMode || dynHit) {
 				break
 			}
 		}
-		return nil
-	})
+		_ = f.Close()
+	}
 
 	diypRows := 0
 	if f, err := os.Open(filepath.Join(out, "diyp.txt")); err == nil {
@@ -638,7 +680,7 @@ func validateBuild(out string, chs []Channel, cdn, logoDir string, staticMode, s
 		epgText = "xml-only"
 	}
 	detail := map[string]any{
-		"live":    fmt.Sprintf("%d/%d", liveOK, len(sample)),
+		"live":    fmt.Sprintf("%d/%d", liveOK, sampleLen),
 		"no":      noText,
 		"logo":    fmt.Sprintf("%d/%d", logoOK, len(logoProbe)),
 		"epg":     epgText,
@@ -657,15 +699,15 @@ func validateBuild(out string, chs []Channel, cdn, logoDir string, staticMode, s
 		extraLog = "｜静态 " + stText
 	}
 
-	minLive := int(float64(len(sample)) * 0.75)
+	minLive := int(float64(sampleLen) * 0.75)
 	if minLive < 3 {
 		minLive = 3
 	}
-	if len(sample) < minLive {
-		minLive = len(sample)
+	if sampleLen < minLive {
+		minLive = sampleLen
 	}
 	epgPass := !emitDayJSON || epgOK >= 1
-	ok := int(liveOK) >= minLive && noOK && xmlOK >= 1 && epgPass && diypRows >= 100 && len(leaks) == 0 && len(dynLeaks) == 0
+	ok := ctx.Err() == nil && liveOK >= minLive && noOK && xmlOK >= 1 && epgPass && diypRows >= 100 && len(leaks) == 0 && len(dynLeaks) == 0
 	logf("[自检] 直播 %s｜台号 %s｜台标 %s｜节目单JSON %s｜XMLTV %s｜回看 %s｜DIYP %d 条｜隐私 %s%s",
 		detail["live"], detail["no"], detail["logo"], detail["epg"], detail["xml"],
 		detail["back"], diypRows, detail["privacy"], extraLog)
@@ -683,8 +725,12 @@ func publishBuild(buildDir, out string) error {
 		return err
 	}
 	hasEPGDir := false
+	hasEPGXML := false
 	for _, ent := range entries {
 		fn := ent.Name()
+		if fn == "epg.xml" && !ent.IsDir() {
+			hasEPGXML = true
+		}
 		src := filepath.Join(buildDir, fn)
 		dst := filepath.Join(out, fn)
 		if fn == "epg" && ent.IsDir() {
@@ -771,6 +817,10 @@ func publishBuild(buildDir, out string) error {
 	// 若本次构建未生成 epg/（例如切换到静态精简模式），自动清理旧残留的 epg/ 释放闪存
 	if !hasEPGDir {
 		_ = os.RemoveAll(filepath.Join(out, "epg"))
+	}
+	// 若本次开启 --epg-gzip 未生成明文 epg.xml，自动清理旧残留 epg.xml 立即释放 ~8 MB 闪存
+	if !hasEPGXML {
+		_ = os.Remove(filepath.Join(out, "epg.xml"))
 	}
 
 	// 安全清理：仅清理遗留的 .tmp 临时文件，绝不误删输出目录内可能存在的其他用户/系统文件
@@ -884,7 +934,7 @@ func runOnce(ctx context.Context, cfg Config) (int, int, error) {
 			if err := ctx.Err(); err != nil {
 				return 0, 0, err
 			}
-			if ranked, rerr := rankCDN(s, cfg.CDNMark); rerr == nil && len(ranked) > 0 {
+			if ranked, rerr := rankCDNCtx(ctx, s, cfg.CDNMark); rerr == nil && len(ranked) > 0 {
 				hosts = make([]string, len(ranked))
 				for i, r := range ranked {
 					hosts[i] = r.Host
@@ -913,21 +963,37 @@ func runOnce(ctx context.Context, cfg Config) (int, int, error) {
 		modeLabel = "静态模式"
 	}
 
+	// 先在内存中抽检选出达标 CDN，再一次性落盘写文件与压缩 epg.xml.gz，避免失败 CDN 白白擦写 Flash
 	for _, h := range hosts {
 		if err := ctx.Err(); err != nil {
 			return 0, 0, err
 		}
-		logf("[6/6] 用 CDN %s 生成并自检（%s）...", h, modeLabel)
 		curChs := chs
 		if cfg.Extra {
-			curChs = filterExtraChannels(chs, h)
+			curChs = filterExtraChannelsCtx(ctx, chs, h)
+			if err := ctx.Err(); err != nil {
+				return 0, 0, err
+			}
 		}
+		liveOK, liveTotal, livePass := probeLiveCDN(ctx, curChs, h)
+		if err := ctx.Err(); err != nil {
+			return 0, 0, err
+		}
+		if !livePass {
+			logf("[6/6] CDN %s 预检未达标（直播 %d/%d），跳过写盘换下一个", h, liveOK, liveTotal)
+			continue
+		}
+
+		logf("[6/6] CDN %s 预检通过（%d/%d），开始生成并自检（%s）...", h, liveOK, liveTotal, modeLabel)
 		kept, berr := buildOutputs(buildDir, h, curChs, progs, stamp, cfg.BaseURL, cfg.City,
-			cfg.Multicast, cityCounts, cfg.SplitEPG, cfg.Static)
+			cfg.Multicast, cityCounts, cfg.SplitEPG, cfg.Static, cfg.EPGGzip)
 		if berr != nil {
 			return 0, 0, berr
 		}
-		ok, detail := validateBuild(buildDir, curChs, h, logoDir, cfg.Static, cfg.SplitEPG)
+		ok, detail := validateBuildCtx(ctx, buildDir, curChs, h, logoDir, cfg.Static, cfg.SplitEPG, liveOK, liveTotal)
+		if err := ctx.Err(); err != nil {
+			return 0, 0, err
+		}
 		if ok {
 			metaPath := filepath.Join(buildDir, ".meta.json")
 			if mb, err := os.ReadFile(metaPath); err == nil {
